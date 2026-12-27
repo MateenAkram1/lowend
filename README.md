@@ -13,7 +13,7 @@ M1 Pro, and after 8.2 s on the emulated low-tier phone on 4G. Median of three
 loads.*
 
 ```text
-$ npx github:MateenAkram1/lowend race https://en.wikipedia.org/wiki/Cat --runs 3
+$ npx lowend race https://en.wikipedia.org/wiki/Cat --runs 3
 
   Cat - Wikipedia
   https://en.wikipedia.org/wiki/Cat
@@ -46,9 +46,9 @@ $ npx github:MateenAkram1/lowend race https://en.wikipedia.org/wiki/Cat --runs 3
    markdown  lowend-out/…/report.md
 ```
 
-That is a real run, shortened, from 26 December 2026 on an Apple M1 Pro. A
-light page like this one loses two seconds. Pages with a lot of JavaScript
-lose far more, as the recording above shows. Try your own.
+That is the output of a real run, shortened, from 26 December 2026 on an
+Apple M1 Pro. A light page like this one loses two seconds. Pages with a lot
+of JavaScript lose far more, as the recording above shows. Try your own.
 
 ## Why
 
@@ -64,7 +64,7 @@ convinces everyone else.
 ## Try it
 
 ```bash
-npx github:MateenAkram1/lowend race https://your-site.example
+npx lowend race https://your-site.example
 ```
 
 You need [Node](https://nodejs.org) 22 or newer and Chrome (or another
@@ -74,7 +74,7 @@ dependencies. Chrome itself draws and encodes the video.
 To get a `lowend` command, install it once. The examples below use it.
 
 ```bash
-npm install -g github:MateenAkram1/lowend
+npm install -g lowend
 ```
 
 Or work from a clone:
@@ -140,7 +140,7 @@ profiles, and `lowend devices` lists the profiles.
 ## In CI
 
 ```yaml
-- run: npx --yes github:MateenAkram1/lowend race https://staging.your-site.example --budget 8 --no-video --no-gif
+- run: npx --yes lowend race https://staging.your-site.example --budget 8 --no-video --no-gif
 ```
 
 The step fails when the page needs more than eight seconds to be usable on

@@ -23,7 +23,7 @@ uses lowend can then race against it without owning one.
 5. Run:
 
    ```bash
-   npx github:MateenAkram1/lowend calibrate --device
+   npx lowend calibrate --device
    ```
 
 lowend opens a tab in the phone's Chrome, runs the benchmark five times, reads
@@ -36,7 +36,7 @@ was busy or warm; wait a minute and try again.
 ## Use it
 
 ```bash
-npx github:MateenAkram1/lowend race https://example.com --phone ./tecno-kg5k.json
+npx lowend race https://example.com --phone ./tecno-kg5k.json
 ```
 
 ## Share it
