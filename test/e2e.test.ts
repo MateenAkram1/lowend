@@ -115,7 +115,7 @@ test('command line: help, version and mistakes need no browser', async () => {
   }
 });
 
-test('race: films both sides and writes every file', { skip: hasChrome() ? false : 'no Chrome on this machine', timeout: 240_000 }, async () => {
+test('race: films both sides and writes every file', { skip: hasChrome() ? false : 'no Chrome on this machine', timeout: 240_000 }, async (t) => {
   const messages: string[] = [];
   const { report } = await race({
     url,
@@ -161,6 +161,10 @@ test('race: films both sides and writes every file', { skip: hasChrome() ? false
   assert.deepEqual([...read('race.png').subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   assert.equal(read('race.gif').subarray(0, 6).toString('latin1'), 'GIF89a');
   assert.ok(read('race.gif').length > 5000);
+  // Google Chrome carries an H.264 encoder on every platform. Other Chromium builds may not.
+  const browser = findChrome();
+  t.diagnostic(`browser: ${browser}; race.mp4 ${report.files.video ? 'written' : 'not written'}`);
+  if (/google[-\\/ ]chrome/i.test(browser)) assert.ok(report.files.video, 'Google Chrome can encode the MP4');
   if (report.files.video) {
     const video = read('race.mp4');
     assert.equal(video.subarray(4, 8).toString('latin1'), 'ftyp');
