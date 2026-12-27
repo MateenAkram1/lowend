@@ -10,10 +10,11 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         node: [22, 24]
     steps:
       - uses: actions/checkout@v7
@@ -26,6 +27,8 @@ jobs:
       - run: npm test
       # dist/src is committed so that lowend runs straight from GitHub without a build.
       - name: Check that dist/src matches the source
+        # The script is bash; on Windows the default shell is PowerShell.
+        shell: bash
         run: |
           if [ -n "$(git status --porcelain -- dist/src)" ]; then
             git status --short -- dist/src
