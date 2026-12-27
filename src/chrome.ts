@@ -67,13 +67,48 @@ export function findChrome(explicit?: string): string {
 const live = new Map<ChildProcess, string>();
 let exitHookInstalled = false;
 
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** When each Chrome that has exited did so. */
+const exitedAt = new WeakMap<ChildProcess, number>();
+
+/** Stops Chrome and the helper processes it started. */
+function killTree(child: ChildProcess): void {
+  // Chrome leads its own process group (see launchChrome), so one signal reaches its helpers too.
+  // Long after Chrome has exited, though, the number of that group may belong to something else.
+  const exited = exitedAt.get(child);
+  const groupIsOurs = exited === undefined || Date.now() - exited < 2000;
+  if (process.platform !== 'win32' && child.pid !== undefined && groupIsOurs) {
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+      return;
+    } catch {
+      // Nothing is left in the group, or it cannot be signalled. Fall back to Chrome itself.
+    }
+  }
+  if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+}
+
+/** Stops one Chrome and removes its throwaway profile. Runs while the process exits, so it cannot be async. */
 function stop(child: ChildProcess, profileDir: string): void {
   live.delete(child);
-  if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-  try {
-    rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  } catch {
-    // A leftover temporary profile is harmless.
+  // Chrome's helpers outlive it for a moment and keep writing into the profile, so they go first.
+  killTree(child);
+  // A helper that was in the middle of writing can still add a file while the folder is being
+  // removed. rmSync's own retries do not get past that (measured on Node 22 and 24), so every
+  // attempt here starts over, for up to two seconds.
+  const deadline = Date.now() + 2000;
+  for (;;) {
+    try {
+      rmSync(profileDir, { recursive: true, force: true });
+    } catch {
+      // Something was written in the meantime.
+    }
+    // After two seconds, give up: a leftover temporary profile is harmless.
+    if (!existsSync(profileDir) || Date.now() >= deadline) return;
+    sleepSync(50);
   }
 }
 
@@ -102,7 +137,10 @@ export interface LaunchOptions {
 /** Starts a private, headless Chrome with a throwaway profile. */
 export async function launchChrome(options: LaunchOptions = {}): Promise<Browser> {
   const executable = findChrome(options.chromePath);
-  const profileDir = mkdtempSync(join(tmpdir(), 'lowend-chrome-'));
+  // First, so that a signal that arrives while Chrome is starting already finds the hook in place.
+  installExitHook();
+  // The process id in the name says which lowend a profile belongs to.
+  const profileDir = mkdtempSync(join(tmpdir(), `lowend-chrome-${process.pid}-`));
   const args = [
     '--headless=new',
     '--remote-debugging-port=0',
@@ -131,9 +169,14 @@ export async function launchChrome(options: LaunchOptions = {}): Promise<Browser
     args.unshift('--no-sandbox');
   }
 
-  const child = spawn(executable, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  const child = spawn(executable, args, {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    // Its own process group, so that stopping Chrome also stops its helper processes.
+    // Not on Windows, where a detached child gets a console window of its own.
+    detached: process.platform !== 'win32',
+  });
   live.set(child, profileDir);
-  installExitHook();
+  child.once('exit', () => exitedAt.set(child, Date.now()));
   const cleanUp = (): void => stop(child, profileDir);
 
   let wsUrl: string;

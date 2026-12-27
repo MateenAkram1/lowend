@@ -201,7 +201,8 @@ that a coding agent can act on.
 
 Phone profiles measured on real hardware are the most useful contribution;
 see [docs/add-a-device.md](docs/add-a-device.md). For code, read
-[AGENTS.md](AGENTS.md) and run `npm test`. Tested on macOS so far.
+[AGENTS.md](AGENTS.md) and run `npm test`. Tested on macOS, and on Linux by
+the checks that run on every push. Not yet tested on Windows.
 
 If lowend showed you something about your site, a star helps other people
 find it.

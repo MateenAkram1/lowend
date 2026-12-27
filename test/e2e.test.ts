@@ -36,6 +36,11 @@ work(8e6);
 let k=0;const t=setInterval(()=>{work(5e6);const d=document.createElement('div');d.className='card';
 d.textContent='Item '+(++k);document.getElementById('list').appendChild(d);if(k>=3)clearInterval(t)},60);`;
 
+/** The throwaway browser profiles that the lowend with this process id has in the temporary folder right now. */
+function browserProfiles(pid: number): string[] {
+  return readdirSync(tmpdir()).filter((name) => name.startsWith(`lowend-chrome-${pid}-`));
+}
+
 function hasChrome(): boolean {
   try {
     findChrome();
@@ -49,13 +54,15 @@ interface Finished {
   code: number;
   stdout: string;
   stderr: string;
+  /** Browser profiles the command left in the temporary folder. There should be none. */
+  profilesLeft: string[];
 }
 
 function runCli(args: string[]): Promise<Finished> {
   return new Promise((resolve) => {
-    execFile(process.execPath, [CLI, ...args], { timeout: 180_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+    const child = execFile(process.execPath, [CLI, ...args], { timeout: 180_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
       const code = error ? (typeof error.code === 'number' ? error.code : 1) : 0;
-      resolve({ code, stdout, stderr });
+      resolve({ code, stdout, stderr, profilesLeft: browserProfiles(child.pid!) });
     });
   });
 }
@@ -175,6 +182,9 @@ test('race: films both sides and writes every file', { skip: hasChrome() ? false
   }
   assert.deepEqual(JSON.parse(read('report.json').toString('utf8')), JSON.parse(JSON.stringify(report)));
   assert.match(read('report.md').toString('utf8'), /^### Low-tier phone: /);
+
+  // A finished race leaves no browser profile behind.
+  assert.deepEqual(browserProfiles(process.pid), []);
 });
 
 test('command line: JSON output and the budget exit code', { skip: hasChrome() ? false : 'no Chrome on this machine', timeout: 240_000 }, async () => {
@@ -190,9 +200,11 @@ test('command line: JSON output and the budget exit code', { skip: hasChrome() ?
   assert.equal(report.setup.phone.network, null);
   assert.deepEqual(report.files, { poster: 'race.png', report: 'report.json', markdown: 'report.md' });
   assert.deepEqual([...readFileSync(join(dir, 'race.png')).subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+  assert.deepEqual(over.profilesLeft, [], 'the command removes its browser profile');
 
   const within = await runCli([...common, '--budget', '120']);
   assert.equal(within.code, 0, within.stderr);
+  assert.deepEqual(within.profilesLeft, []);
 });
 
 function interruptSkip(): string | false {
@@ -202,8 +214,6 @@ function interruptSkip(): string | false {
 }
 
 test('an interrupted race takes its browser with it', { skip: interruptSkip(), timeout: 120_000 }, async () => {
-  const profiles = (): string[] => readdirSync(tmpdir()).filter((name) => name.startsWith('lowend-chrome-'));
-  const before = new Set(profiles());
   const answers = (port: number): Promise<boolean> =>
     fetch(`http://127.0.0.1:${port}/json/version`).then(
       (response) => response.ok,
@@ -225,7 +235,7 @@ test('an interrupted race takes its browser with it', { skip: interruptSkip(), t
       });
       void exited.then(() => reject(new Error(`lowend stopped by itself: ${stderr}`)));
     });
-    const mine = profiles().filter((name) => !before.has(name));
+    const mine = browserProfiles(child.pid!);
     assert.equal(mine.length, 1, 'Chrome runs on one throwaway profile');
     const profile = join(tmpdir(), mine[0]!);
     // Chrome writes the port it listens on into its profile folder.
