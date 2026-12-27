@@ -1,0 +1,7 @@
+node_modules/
+# dist/src is committed on purpose (see AGENTS.md); the compiled tests are not.
+dist/test/
+lowend-out/
+*.log
+*.tgz
+.DS_Store

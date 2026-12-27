@@ -1,0 +1,11 @@
+{
+  "id": "low-tier",
+  "name": "Low-tier phone",
+  "tier": "low",
+  "benchmarkIndex": 264,
+  "measured": false,
+  "basis": "264 is the benchmark score Chrome DevTools aims for when it calibrates its \"Low-tier mobile\" CPU preset; its source calls that \"a low-tier device (like a Moto G4 Power 2022)\".",
+  "source": "https://github.com/ChromeDevTools/devtools-frontend/blob/main/front_end/panels/mobile_throttling/CalibrationController.ts",
+  "viewport": { "width": 360, "height": 640, "deviceScaleFactor": 2 },
+  "network": "4g"
+}

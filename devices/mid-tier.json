@@ -1,0 +1,11 @@
+{
+  "id": "mid-tier",
+  "name": "Mid-tier phone",
+  "tier": "mid",
+  "benchmarkIndex": 1000,
+  "measured": false,
+  "basis": "1000 is the benchmark score Chrome DevTools aims for when it calibrates its \"Mid-tier mobile\" CPU preset; its source calls that \"a mid-tier device (like a Pixel 5)\".",
+  "source": "https://github.com/ChromeDevTools/devtools-frontend/blob/main/front_end/panels/mobile_throttling/CalibrationController.ts",
+  "viewport": { "width": 360, "height": 640, "deviceScaleFactor": 2 },
+  "network": "4g"
+}

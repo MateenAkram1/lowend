@@ -1,0 +1,46 @@
+name: Add a phone
+description: Share the profile that "lowend calibrate --device" wrote for your phone.
+title: "Add device: "
+labels: ["device"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. Every measured phone makes the emulation less of a guess.
+        How to measure one: [docs/add-a-device.md](../blob/main/docs/add-a-device.md).
+        The profile holds the phone's model, chip, memory size, Android and Chrome versions and its score. It holds no serial number and nothing about you.
+  - type: input
+    id: phone
+    attributes:
+      label: Phone
+      description: Brand and model, as sold.
+      placeholder: Tecno Spark 8C
+    validations:
+      required: true
+  - type: textarea
+    id: profile
+    attributes:
+      label: Profile
+      description: Paste the whole file that "lowend calibrate --device" wrote.
+      render: json
+    validations:
+      required: true
+  - type: input
+    id: price
+    attributes:
+      label: What it cost, where and when
+      placeholder: US$79, new, Nigeria, March 2025
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything unusual about the phone
+      description: Battery saver on, a custom ROM, nearly full storage, a cracked back that lets it cool faster.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: The screen was on, the phone was not hot, and battery saver was off
+          required: true
+        - label: I measured at least twice and the scores were within a few percent of each other
+          required: true

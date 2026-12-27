@@ -1,0 +1,199 @@
+/** Finds, launches and attaches to Chrome. */
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { Cdp } from './cdp.js';
+import { UserError, sleep } from './util.js';
+function onPath(names) {
+    const dirs = (process.env.PATH ?? '').split(delimiter).filter(Boolean);
+    return names.flatMap((name) => dirs.map((dir) => join(dir, name)));
+}
+function chromeCandidates() {
+    if (process.platform === 'darwin') {
+        const apps = ['Google Chrome', 'Google Chrome Beta', 'Google Chrome Canary', 'Chromium', 'Microsoft Edge', 'Brave Browser'];
+        return ['/Applications', join(homedir(), 'Applications')].flatMap((root) => apps.map((app) => join(root, `${app}.app`, 'Contents', 'MacOS', app)));
+    }
+    if (process.platform === 'win32') {
+        const roots = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA].filter((root) => Boolean(root));
+        const tails = [
+            ['Google', 'Chrome', 'Application', 'chrome.exe'],
+            ['Chromium', 'Application', 'chrome.exe'],
+            ['Microsoft', 'Edge', 'Application', 'msedge.exe'],
+        ];
+        return roots.flatMap((root) => tails.map((tail) => join(root, ...tail)));
+    }
+    return onPath(['google-chrome-stable', 'google-chrome', 'chromium', 'chromium-browser', 'microsoft-edge', 'brave-browser']);
+}
+/** Returns the path to a Chromium-based browser, or explains how to point lowend at one. */
+export function findChrome(explicit) {
+    const requested = explicit ?? process.env.CHROME_PATH;
+    if (requested) {
+        if (existsSync(requested))
+            return requested;
+        throw new UserError(`No browser found at ${requested}.`, 'Check the --chrome option or the CHROME_PATH variable.');
+    }
+    const found = chromeCandidates().find((candidate) => existsSync(candidate));
+    if (found)
+        return found;
+    throw new UserError('Could not find Chrome on this computer.', 'Install Google Chrome, or pass --chrome <path> (or set CHROME_PATH) to any Chromium-based browser.');
+}
+/** Every Chrome this process started that may still be running, with its throwaway profile folder. */
+const live = new Map();
+let exitHookInstalled = false;
+function stop(child, profileDir) {
+    live.delete(child);
+    if (child.exitCode === null && child.signalCode === null)
+        child.kill('SIGKILL');
+    try {
+        rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+    catch {
+        // A leftover temporary profile is harmless.
+    }
+}
+function installExitHook() {
+    if (exitHookInstalled)
+        return;
+    exitHookInstalled = true;
+    process.on('exit', () => {
+        for (const [child, profileDir] of live)
+            stop(child, profileDir);
+    });
+    // Node dies at once on these signals unless something listens, and Chrome would be left
+    // running. Leaving through process.exit runs the hook above. The codes are the usual 128 + signal.
+    const signals = [
+        ['SIGINT', 130],
+        ['SIGTERM', 143],
+        ['SIGHUP', 129],
+    ];
+    for (const [signal, code] of signals)
+        process.once(signal, () => process.exit(code));
+}
+/** Starts a private, headless Chrome with a throwaway profile. */
+export async function launchChrome(options = {}) {
+    const executable = findChrome(options.chromePath);
+    const profileDir = mkdtempSync(join(tmpdir(), 'lowend-chrome-'));
+    const args = [
+        '--headless=new',
+        '--remote-debugging-port=0',
+        `--user-data-dir=${profileDir}`,
+        `--force-device-scale-factor=${options.screenScale ?? 2}`,
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-background-networking',
+        '--disable-component-update',
+        '--disable-default-apps',
+        '--disable-extensions',
+        '--disable-sync',
+        '--disable-search-engine-choice-screen',
+        '--disable-features=Translate,OptimizationHints,MediaRouter',
+        '--disable-renderer-backgrounding',
+        '--disable-backgrounding-occluded-windows',
+        '--disable-background-timer-throttling',
+        '--password-store=basic',
+        '--use-mock-keychain',
+        '--mute-audio',
+        '--hide-scrollbars',
+        'about:blank',
+    ];
+    if (process.platform === 'linux' && (process.getuid?.() === 0 || process.env.CI)) {
+        // Chrome's sandbox cannot start as root or inside most CI containers.
+        args.unshift('--no-sandbox');
+    }
+    const child = spawn(executable, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    live.set(child, profileDir);
+    installExitHook();
+    const cleanUp = () => stop(child, profileDir);
+    let wsUrl;
+    try {
+        wsUrl = await new Promise((resolve, reject) => {
+            let stderr = '';
+            const timer = setTimeout(() => reject(new UserError('Chrome did not start within 20 seconds.', stderr.slice(-600))), 20_000);
+            child.stderr.on('data', (chunk) => {
+                stderr += chunk.toString();
+                const match = /DevTools listening on (ws:\/\/\S+)/.exec(stderr);
+                if (match) {
+                    clearTimeout(timer);
+                    resolve(match[1]);
+                }
+            });
+            child.once('error', (error) => {
+                clearTimeout(timer);
+                reject(new UserError(`Could not start ${executable}: ${error.message}`));
+            });
+            child.once('exit', (code) => {
+                clearTimeout(timer);
+                reject(new UserError(`Chrome exited before it was ready (code ${code}).`, stderr.slice(-600)));
+            });
+        });
+    }
+    catch (error) {
+        cleanUp();
+        throw error;
+    }
+    let cdp;
+    try {
+        cdp = await Cdp.connect(wsUrl);
+    }
+    catch (error) {
+        cleanUp();
+        throw error;
+    }
+    const version = await cdp.send('Browser.getVersion');
+    return {
+        cdp,
+        product: version.product,
+        majorVersion: parseMajorVersion(version.product),
+        async close() {
+            try {
+                await Promise.race([cdp.send('Browser.close'), sleep(1500)]);
+            }
+            catch {
+                // The socket may close before the reply arrives.
+            }
+            cdp.close();
+            for (let i = 0; i < 20 && child.exitCode === null && child.signalCode === null; i++)
+                await sleep(50);
+            cleanUp();
+        },
+    };
+}
+/** Attaches to a browser that already listens on a local debugging port (a phone forwarded by adb). */
+export async function connectToPort(port) {
+    const response = await fetch(`http://127.0.0.1:${port}/json/version`);
+    if (!response.ok)
+        throw new Error(`the browser on port ${port} answered ${response.status}`);
+    const version = (await response.json());
+    const cdp = await Cdp.connect(version.webSocketDebuggerUrl);
+    return { cdp, product: version.Browser, majorVersion: parseMajorVersion(version.Browser) };
+}
+export function parseMajorVersion(product) {
+    const match = /(\d+)\.\d+\.\d+\.\d+/.exec(product);
+    return match ? Number(match[1]) : 0;
+}
+/**
+ * Opens a blank tab and attaches to it. With `isolated`, the tab gets its own
+ * cookie jar and cache, so every load is a first visit. Chrome on Android does
+ * not support that; pass `isolated: false` there.
+ */
+export async function openPage(cdp, options = {}) {
+    let browserContextId;
+    if (options.isolated ?? true) {
+        browserContextId = (await cdp.send('Target.createBrowserContext')).browserContextId;
+    }
+    const { targetId } = await cdp.send('Target.createTarget', {
+        url: 'about:blank',
+        ...(browserContextId ? { browserContextId } : {}),
+    });
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+    return {
+        session: cdp.session(sessionId),
+        targetId,
+        async close() {
+            await cdp.send('Target.closeTarget', { targetId }).catch(() => { });
+            if (browserContextId)
+                await cdp.send('Target.disposeBrowserContext', { browserContextId }).catch(() => { });
+        },
+    };
+}

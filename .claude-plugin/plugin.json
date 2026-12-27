@@ -1,0 +1,11 @@
+{
+  "name": "lowend",
+  "description": "Make a web page usable on a cheap Android phone: film how it loads next to your computer, fix what the film shows, and prove the fix with a before/after video.",
+  "author": {
+    "name": "lowend contributors"
+  },
+  "homepage": "https://github.com/MateenAkram1/lowend",
+  "repository": "https://github.com/MateenAkram1/lowend",
+  "license": "MIT",
+  "keywords": ["web-performance", "android", "low-end-devices", "video", "core-web-vitals"]
+}

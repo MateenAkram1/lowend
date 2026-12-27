@@ -1,0 +1,16 @@
+{
+  "name": "lowend",
+  "description": "lowend films how a web page loads on a cheap Android phone, next to your computer. Its skill has a coding agent fix what the film shows.",
+  "owner": {
+    "name": "lowend contributors"
+  },
+  "plugins": [
+    {
+      "name": "lowend",
+      "source": "./",
+      "description": "Make a web page usable on a cheap Android phone: film how it loads next to your computer, fix what the film shows, and prove the fix with a before/after video.",
+      "license": "MIT",
+      "keywords": ["web-performance", "android", "low-end-devices", "video", "core-web-vitals"]
+    }
+  ]
+}
