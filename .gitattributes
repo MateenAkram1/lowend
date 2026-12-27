@@ -1,0 +1,9 @@
+# Text files have LF line endings on every system, Windows included.
+# The compiled files in dist/src are committed, and CI checks that they match
+# what the compiler writes. In a checkout with Windows line endings, git
+# reports every one of them as changed although nothing differs.
+* text=auto eol=lf
+
+*.gif binary
+*.png binary
+*.mp4 binary

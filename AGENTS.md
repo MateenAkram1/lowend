@@ -64,9 +64,11 @@ Node 22 or newer. Chrome (or another Chromium browser) for anything that loads a
   lowend straight from GitHub (`npx github:…`), and that must not need a
   build: npm cannot build a package during a global install from git. After
   changing `src/`, run `npm run compile` and commit `dist/src` in the same
-  commit; CI fails when they differ. The script is not called `build`,
-  because npm installs a git package's development packages whenever it sees
-  a `build` or `prepare` script, and a global install then ends up broken.
+  commit; CI fails when they differ. `.gitattributes` keeps line endings the
+  same on every system, so that the comparison also holds on Windows. The
+  script is not called `build`, because npm installs a git package's
+  development packages whenever it sees a `build` or `prepare` script, and a
+  global install then ends up broken.
 - **No lockfile, and no version in the plugin files.** The repository root is
   also the Claude Code plugin. A lockfile there makes Claude Code install the
   packages for everyone who installs the plugin, so `.npmrc` switches it off
