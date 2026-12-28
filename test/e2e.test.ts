@@ -24,6 +24,7 @@ const PAGE = `<!doctype html>
 <title>Fixture shop</title><link rel="stylesheet" href="/slow.css"></head>
 <body><header>Fixture shop</header><div class="hero">Big sale today</div>
 <p>Some text so there is something to paint.</p><div id="list"></div>
+<div id="far" style="margin-top:3000px;height:80px"><button id="go" disabled>Go</button></div>
 <script src="/app.js"></script></body></html>`;
 
 const STYLES = `body{font:18px system-ui;margin:0}header{background:#124;color:#fff;padding:16px;font-size:22px}
@@ -31,10 +32,13 @@ const STYLES = `body{font:18px system-ui;margin:0}header{background:#124;color:#
 p{margin:16px}.card{margin:10px;padding:18px;background:#eef;border-radius:8px}`;
 
 // One burst of work while loading, then three more that each add an item to the page.
+// Far below the first screen, a button that is switched on 200 ms after the visitor gets there.
 const SCRIPT = `function work(n){let x=0;for(let i=0;i<n;i++){x+=Math.sqrt(i)%7}return x}
 work(8e6);
 let k=0;const t=setInterval(()=>{work(5e6);const d=document.createElement('div');d.className='card';
-d.textContent='Item '+(++k);document.getElementById('list').appendChild(d);if(k>=3)clearInterval(t)},60);`;
+d.textContent='Item '+(++k);document.getElementById('list').appendChild(d);if(k>=3)clearInterval(t)},60);
+new IntersectionObserver((seen,observer)=>{if(!seen[0].isIntersecting)return;observer.disconnect();
+setTimeout(()=>{document.getElementById('go').disabled=false},200)}).observe(document.getElementById('far'));`;
 
 /** The throwaway browser profiles that the lowend with this process id has in the temporary folder right now. */
 function browserProfiles(pid: number): string[] {
@@ -113,6 +117,8 @@ test('command line: help, version and mistakes need no browser', async () => {
     [['race', 'example.com', '--speed', 'fast'], /Unknown option|--speed/],
     [['race', 'example.com', '--phone', 'no-such-phone'], /Unknown phone/],
     [['race', 'example.com', '--device', '--phone', 'low-tier'], /cannot be combined/],
+    [['race', 'example.com', '--scroll-to', '#stores'], /--scroll-to goes with --ready/],
+    [['race', 'example.com', '--ready', ' '], /--ready needs a CSS selector/],
     [['fly'], /Unknown command "fly"/],
   ] as const) {
     const result = await runCli([...args]);
@@ -132,6 +138,7 @@ test('race: films both sides and writes every file', { skip: hasChrome() ? false
     outDir,
     runs: 1,
     timeoutMs: 90_000,
+    ready: '#list .card:nth-child(3)',
     video: true,
     gif: true,
     log: (message) => messages.push(message),
@@ -153,7 +160,14 @@ test('race: films both sides and writes every file', { skip: hasChrome() ? false
     assert.equal(metrics.timedOut, false);
     assert.ok(metrics.requestCount >= 3);
     assert.ok(metrics.jsDecodedBytes > 200);
+    // The third item is added by the third round of work, at least 150 ms of style sheet and 180 ms of timer in.
+    assert.ok(metrics.ready && metrics.ready.matched && metrics.ready.readyMs !== null, 'the third item was seen');
+    assert.ok(metrics.ready.readyMs >= 330 && metrics.ready.readyMs <= metrics.ready.watchedUntilMs, `ready after ${metrics.ready.readyMs} ms`);
+    assert.equal(metrics.ready.scrolledMs, null, 'nobody asked for a scroll');
   }
+  assert.deepEqual(report.setup.ready, { selector: '#list .card:nth-child(3)', scrollTo: null, waitMs: 15_000 });
+  assert.deepEqual(report.sides.phone.runsReadyMs, [phone.ready!.readyMs]);
+  assert.match(report.observations[0]!, /^"#list \.card:nth-child\(3\)" was ready after \d+\.\d s/);
   if (report.setup.phone.cpuRate! > 1.5) {
     assert.ok(phone.usableMs! > computer.usableMs!, `phone ${phone.usableMs} ms, computer ${computer.usableMs} ms`);
     assert.ok(phone.longTaskCount >= 2, `saw ${phone.longTaskCount} long tasks on the phone`);
@@ -205,6 +219,34 @@ test('command line: JSON output and the budget exit code', { skip: hasChrome() ?
   const within = await runCli([...common, '--budget', '120']);
   assert.equal(within.code, 0, within.stderr);
   assert.deepEqual(within.profilesLeft, []);
+});
+
+test('command line: --ready with --scroll-to times what waits for the visitor', { skip: hasChrome() ? false : 'no Chrome on this machine', timeout: 240_000 }, async () => {
+  const common = ['race', url, '--phone', 'mid-tier', '--network', 'none', '--no-video', '--no-gif', '--json', '--out', join(outDir, 'ready')];
+
+  const scrolled = await runCli([...common, '--ready', '#go', '--scroll-to', '#far']);
+  assert.equal(scrolled.code, 0, scrolled.stderr);
+  const report = JSON.parse(scrolled.stdout) as RaceReport;
+  assert.deepEqual(report.setup.ready, { selector: '#go', scrollTo: '#far', waitMs: 15_000 });
+  for (const side of [report.sides.computer, report.sides.phone]) {
+    const { ready, usableMs, observedMs } = side.metrics;
+    // The button is off until 200 ms after the page is scrolled to it, and lowend scrolls once the page has settled.
+    assert.ok(ready && ready.matched && ready.readyMs !== null && ready.scrolledMs !== null, 'scrolled, and then ready');
+    assert.ok(ready.scrolledMs > usableMs!, `scrolled ${ready.scrolledMs} ms in, usable ${usableMs} ms in`);
+    assert.ok(ready.waitAfterScrollMs! >= 200 && ready.waitAfterScrollMs! < 10_000, `waited ${ready.waitAfterScrollMs} ms`);
+    assert.equal(ready.waitAfterScrollMs, ready.readyMs - ready.scrolledMs);
+    assert.deepEqual(side.runsWaitAfterScrollMs, [ready.waitAfterScrollMs]);
+    assert.ok(observedMs <= ready.scrolledMs, 'the load was recorded before the scroll, so the scroll is not part of it');
+  }
+  assert.deepEqual(report.warnings, []);
+  assert.match(scrolled.stderr, /#go: \d+\.\d s after the scroll at \d+\.\d s/);
+  assert.deepEqual(scrolled.profilesLeft, []);
+
+  const wrong = await runCli([...common, '--ready', '##']);
+  assert.equal(wrong.code, 1);
+  assert.match(wrong.stderr, /--ready: "##" is not a CSS selector\./);
+  assert.equal(wrong.stderr.includes('    at '), false, 'a mistake in the command is not a crash');
+  assert.deepEqual(wrong.profilesLeft, []);
 });
 
 function interruptSkip(): string | false {

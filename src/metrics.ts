@@ -81,6 +81,32 @@ export interface StillBusy {
   recentLongTasks: number;
 }
 
+/**
+ * What became of the element named with `--ready`. Times are milliseconds
+ * since the navigation started.
+ */
+export interface ReadyObservation {
+  selector: string;
+  /** The `--scroll-to` selector, or null when none was given. */
+  scrollTo: string | null;
+  /** False when nothing on the page ever matched the selector. */
+  matched: boolean;
+  /** When the element was first found ready; null when it never was while lowend watched. */
+  readyMs: number | null;
+  /** When lowend scrolled; null when it did not. */
+  scrolledMs: number | null;
+  /** When lowend stopped watching for the element. */
+  watchedUntilMs: number;
+}
+
+export interface ReadyMetrics extends ReadyObservation {
+  /**
+   * From the scroll until the element was ready: 0 when it was ready before
+   * the scroll, null when lowend did not scroll or the element never was ready.
+   */
+  waitAfterScrollMs: number | null;
+}
+
 export interface Metrics {
   /** First contentful paint. */
   firstPaintMs: number | null;
@@ -126,6 +152,8 @@ export interface Metrics {
   /** How long the page was watched. */
   observedMs: number;
   timedOut: boolean;
+  /** The element named with `--ready`: on the page, drawn and not disabled. Null when none was named. */
+  ready: ReadyMetrics | null;
 }
 
 export interface CaptureFacts {
@@ -139,6 +167,7 @@ export interface CaptureFacts {
   observedMs: number;
   timedOut: boolean;
   quietWindowMs: number;
+  ready?: ReadyObservation | null;
 }
 
 const COMMON_SECOND_LEVELS = new Set(['ac', 'co', 'com', 'edu', 'go', 'gob', 'gov', 'mil', 'ne', 'net', 'nic', 'or', 'org']);
@@ -288,6 +317,22 @@ export function blockedTime(tasks: readonly (readonly [number, number])[], fromM
   return total;
 }
 
+/** Rounds what was seen of the `--ready` element and works out the wait after the scroll. */
+export function readyMetrics(seen: ReadyObservation): ReadyMetrics {
+  const whole = (value: number | null): number | null => (value === null ? null : Math.round(value));
+  const readyMs = whole(seen.readyMs);
+  const scrolledMs = whole(seen.scrolledMs);
+  return {
+    selector: seen.selector,
+    scrollTo: seen.scrollTo,
+    matched: seen.matched,
+    readyMs,
+    scrolledMs,
+    watchedUntilMs: Math.round(seen.watchedUntilMs),
+    waitAfterScrollMs: readyMs === null || scrolledMs === null ? null : Math.max(0, readyMs - scrolledMs),
+  };
+}
+
 export function computeMetrics(facts: CaptureFacts): Metrics {
   const { page, pageOffsetMs: offset, requests, pageUrl } = facts;
   const shift = (value: number | null | undefined): number | null =>
@@ -404,5 +449,6 @@ export function computeMetrics(facts: CaptureFacts): Metrics {
     domNodes: page?.domNodes ?? 0,
     observedMs: Math.round(facts.observedMs),
     timedOut: facts.timedOut,
+    ready: facts.ready ? readyMetrics(facts.ready) : null,
   };
 }

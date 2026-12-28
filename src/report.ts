@@ -2,7 +2,7 @@
 
 import { readFileSync } from 'node:fs';
 
-import type { Metrics } from './metrics.js';
+import type { Metrics, ReadyMetrics } from './metrics.js';
 import { ellipsize, formatBytes, formatMs, formatPercent, formatSeconds, round } from './util.js';
 
 export function toolVersion(): string {
@@ -20,6 +20,10 @@ export interface SideReport {
   metrics: Metrics;
   /** The usable time of every run on this side; null where the page was still busy at the end. */
   runsUsableMs: (number | null)[];
+  /** With `--ready`: when the element was ready in every run; null where it never was. */
+  runsReadyMs?: (number | null)[];
+  /** With `--scroll-to`: the wait from the scroll until the element was ready, in every run. */
+  runsWaitAfterScrollMs?: (number | null)[];
 }
 
 export interface PhoneSetup {
@@ -55,6 +59,8 @@ export interface RaceReport {
     runs: number;
     quietWindowMs: number;
     timeoutMs: number;
+    /** With `--ready`: the element that was timed, and how long lowend watched for it after the page settled. */
+    ready?: { selector: string; scrollTo: string | null; waitMs: number };
   };
   sides: { computer: SideReport; phone: SideReport };
   comparison: {
@@ -105,6 +111,34 @@ export function summarize(computer: Metrics, phone: Metrics, phoneName: string):
   };
 }
 
+/** When the `--ready` element was ready, in a few words, for a table cell or a progress line. */
+export function readyText(ready: ReadyMetrics): string {
+  if (ready.readyMs === null) {
+    return `${ready.matched ? 'not ready' : 'not on the page'} after ${formatSeconds(ready.watchedUntilMs)}`;
+  }
+  if (ready.scrolledMs === null) return formatSeconds(ready.readyMs);
+  if (ready.readyMs <= ready.scrolledMs) return `${formatSeconds(ready.readyMs)}, before the scroll`;
+  return `${formatSeconds(ready.waitAfterScrollMs)} after the scroll at ${formatSeconds(ready.scrolledMs)}`;
+}
+
+/** The same as one sentence. */
+function readySentence(phone: Metrics, ready: ReadyMetrics): string {
+  const name = `"${ellipsize(ready.selector, 60)}"`;
+  const watched = formatSeconds(ready.watchedUntilMs);
+  if (ready.readyMs === null) {
+    return ready.matched
+      ? `${name} was not ready when lowend stopped watching for it, ${watched} in.`
+      : `Nothing on the page matched ${name} in the ${watched} lowend watched for it.`;
+  }
+  if (ready.scrolledMs !== null && ready.readyMs > ready.scrolledMs) {
+    const target = `"${ellipsize(ready.scrollTo ?? '', 60)}"`;
+    return `${name} was ready ${formatSeconds(ready.waitAfterScrollMs)} after lowend scrolled to ${target}, which it did ${formatSeconds(ready.scrolledMs)} in.`;
+  }
+  const late = phone.usableMs !== null && ready.readyMs - phone.usableMs >= 500;
+  const after = late ? `, ${formatSeconds(ready.readyMs - phone.usableMs!)} after the page was usable` : '';
+  return `${name} was ready after ${formatSeconds(ready.readyMs)}${after}.`;
+}
+
 /** Plain, checkable facts about the phone-side load. The skill's playbook turns them into fixes. */
 export function observations(phone: Metrics): string[] {
   const out: string[] = [];
@@ -112,6 +146,7 @@ export function observations(phone: Metrics): string[] {
     out.push(`Nothing was painted in the ${formatSeconds(phone.observedMs)} lowend watched.`);
     return out;
   }
+  if (phone.ready) out.push(readySentence(phone, phone.ready));
   if (phone.usableMs === null) {
     const reasons: string[] = [];
     const scripts = phone.stillBusy?.openScripts ?? [];
@@ -183,10 +218,13 @@ function rows(report: RaceReport): Row[] {
   const usable = (m: Metrics): string => (m.usableMs === null ? `still busy at ${formatSeconds(m.observedMs)}` : formatSeconds(m.usableMs));
   const javascript = (m: Metrics): string =>
     m.jsDecodedBytes === 0 ? 'none' : `${formatBytes(m.jsDecodedBytes)} (${formatBytes(m.jsTransferBytes)} sent)`;
+  const ready: Row[] =
+    c.ready && p.ready ? [{ name: `Ready: ${ellipsize(p.ready.selector, 30)}`, computer: readyText(c.ready), phone: readyText(p.ready) }] : [];
   return [
     { name: 'First paint', computer: formatSeconds(c.firstPaintMs), phone: formatSeconds(p.firstPaintMs) },
     { name: 'Main content visible', computer: formatSeconds(c.visibleMs), phone: formatSeconds(p.visibleMs) },
     { name: 'Usable', computer: usable(c), phone: usable(p) },
+    ...ready,
     { name: 'Main thread blocked', computer: formatMs(c.blockedMs), phone: formatMs(p.blockedMs) },
     { name: 'Longest task', computer: formatMs(c.longestTaskMs), phone: formatMs(p.longestTaskMs) },
     { name: 'Page load event', computer: formatSeconds(c.loadMs), phone: formatSeconds(p.loadMs) },
@@ -217,7 +255,15 @@ export function phoneSentences(report: RaceReport): string[] {
 function runsLine(report: RaceReport): string | null {
   if (report.setup.runs <= 1) return null;
   const list = (side: SideReport): string => side.runsUsableMs.map((ms) => (ms === null ? 'busy' : formatSeconds(ms))).join(', ');
-  return `Median of ${report.setup.runs} runs. Usable: ${list(report.sides.computer)} on this computer; ${list(report.sides.phone)} on the phone.`;
+  const usable = `Median of ${report.setup.runs} runs. Usable: ${list(report.sides.computer)} on this computer; ${list(report.sides.phone)} on the phone.`;
+  // After a scroll the wait is the number to compare; without one, the moment itself.
+  const scrolled = report.setup.ready?.scrollTo != null;
+  const times = (side: SideReport): (number | null)[] | undefined => (scrolled ? side.runsWaitAfterScrollMs : side.runsReadyMs);
+  const computer = times(report.sides.computer);
+  const phone = times(report.sides.phone);
+  if (!report.setup.ready || !computer || !phone) return usable;
+  const each = (runs: (number | null)[]): string => runs.map((ms) => (ms === null ? 'not ready' : formatSeconds(ms))).join(', ');
+  return `${usable} ${scrolled ? 'Ready after the scroll' : 'Ready'}: ${each(computer)} on this computer; ${each(phone)} on the phone.`;
 }
 
 export function renderText(report: RaceReport, color: boolean, paths: Record<string, string> = {}): string {
@@ -299,8 +345,11 @@ export function renderMarkdown(report: RaceReport): string {
     for (const warning of report.warnings) lines.push(`> Warning: ${warning}`);
   }
   lines.push('');
+  const readyNote = report.setup.ready
+    ? ` "Ready" is the first moment the element matching \`${report.setup.ready.selector}\` is on the page, drawn and not disabled.`
+    : '';
   lines.push(
-    `<sub>Measured with lowend ${report.version} on ${report.date.slice(0, 10)}. "Usable" is the first moment from which the main content is on screen, no script is still downloading, and the main thread stays free for ${report.setup.quietWindowMs / 1000} s.</sub>`,
+    `<sub>Measured with lowend ${report.version} on ${report.date.slice(0, 10)}. "Usable" is the first moment from which the main content is on screen, no script is still downloading, and the main thread stays free for ${report.setup.quietWindowMs / 1000} s.${readyNote}</sub>`,
   );
   lines.push('');
   return lines.join('\n');

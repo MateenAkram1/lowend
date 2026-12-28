@@ -196,6 +196,26 @@ const observation: PageObservation = {
   domNodes: 420,
 };
 
+test('computeMetrics: the --ready element, and the wait after a scroll', () => {
+  assert.equal(computeMetrics(facts({ page: observation })).ready, null, 'nothing was named');
+
+  const seen = { selector: '#search', scrollTo: null, matched: true, readyMs: 3499.6, scrolledMs: null, watchedUntilMs: 3812.2 };
+  assert.deepEqual(computeMetrics(facts({ page: observation, ready: seen })).ready, {
+    selector: '#search',
+    scrollTo: null,
+    matched: true,
+    readyMs: 3500,
+    scrolledMs: null,
+    watchedUntilMs: 3812,
+    waitAfterScrollMs: null,
+  });
+
+  const scrolled = { ...seen, scrollTo: '#stores', scrolledMs: 3600.2 };
+  assert.equal(computeMetrics(facts({ page: observation, ready: { ...scrolled, readyMs: 6100.4 } })).ready!.waitAfterScrollMs, 2500);
+  assert.equal(computeMetrics(facts({ page: observation, ready: scrolled })).ready!.waitAfterScrollMs, 0, 'ready before the scroll: no wait');
+  assert.equal(computeMetrics(facts({ page: observation, ready: { ...scrolled, readyMs: null } })).ready!.waitAfterScrollMs, null, 'never ready');
+});
+
 test('computeMetrics: times are shifted to the start of the navigation', () => {
   const metrics = computeMetrics(facts({ page: observation }));
   assert.equal(metrics.firstPaintMs, 500);

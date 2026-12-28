@@ -11,11 +11,11 @@ import { computeBenchmarkIndex, nextRate } from '../src/benchmark.js';
 import { tierOf } from '../src/calibrate.js';
 import { androidUserAgent, jpegSize, keepFrame } from '../src/capture.js';
 import { parseMajorVersion } from '../src/chrome.js';
-import type { Metrics } from '../src/metrics.js';
+import type { Metrics, ReadyMetrics } from '../src/metrics.js';
 import { isLocalHost, phoneName } from '../src/phone.js';
 import { NETWORKS, loadBundledProfiles, resolveNetwork, resolveProfile, toNetworkConditions, validateProfile } from '../src/profiles.js';
 import { displayTitle, medianRun, normalizeUrl } from '../src/race.js';
-import { observations, renderMarkdown, renderText, summarize, toolVersion, type RaceReport } from '../src/report.js';
+import { observations, readyText, renderMarkdown, renderText, summarize, toolVersion, type RaceReport } from '../src/report.js';
 import { UserError, ellipsize, formatBytes, formatMs, formatRatio, formatSeconds, median, slugify, timestampSlug } from '../src/util.js';
 
 // Profiles
@@ -184,6 +184,7 @@ const fullMetrics: Metrics = {
   domNodes: 2100,
   observedMs: 18_300,
   timedOut: false,
+  ready: null,
 };
 const fastMetrics: Metrics = { ...fullMetrics, firstPaintMs: 500, visibleMs: 600, usableMs: 1500, blockedMs: 300, observedMs: 3800 };
 
@@ -318,6 +319,66 @@ test('renderMarkdown: a table that can be pasted into a pull request', () => {
   assert.match(markdown, /\| Usable \|/);
   assert.match(markdown, /> Warning: The page answered with HTTP 404/);
   assert.match(markdown, /Measured with lowend 0\.1\.0 on 2026-12-26/);
+});
+
+// The element named with --ready
+
+const readySeen: ReadyMetrics = {
+  selector: '#store-search',
+  scrollTo: null,
+  matched: true,
+  readyMs: 3500,
+  scrolledMs: null,
+  watchedUntilMs: 3800,
+  waitAfterScrollMs: null,
+};
+const readyAfterScroll: ReadyMetrics = { ...readySeen, scrollTo: '#stores', readyMs: 6100, scrolledMs: 3600, watchedUntilMs: 6200, waitAfterScrollMs: 2500 };
+
+test('readyText: when the element was ready, and what was seen when it was not', () => {
+  assert.equal(readyText(readySeen), '3.5 s');
+  assert.equal(readyText({ ...readySeen, readyMs: null, watchedUntilMs: 18_600 }), 'not ready after 18.6 s');
+  assert.equal(readyText({ ...readySeen, matched: false, readyMs: null, watchedUntilMs: 18_600 }), 'not on the page after 18.6 s');
+  assert.equal(readyText(readyAfterScroll), '2.5 s after the scroll at 3.6 s');
+  assert.equal(readyText({ ...readyAfterScroll, readyMs: 3500, waitAfterScrollMs: 0 }), '3.5 s, before the scroll');
+});
+
+test('observations: the element named with --ready comes first', () => {
+  assert.equal(observations({ ...fastMetrics, ready: readySeen })[0], '"#store-search" was ready after 3.5 s, 2.0 s after the page was usable.');
+  assert.equal(observations({ ...fastMetrics, ready: { ...readySeen, readyMs: 1600 } })[0], '"#store-search" was ready after 1.6 s.');
+  assert.equal(
+    observations({ ...fastMetrics, ready: readyAfterScroll })[0],
+    '"#store-search" was ready 2.5 s after lowend scrolled to "#stores", which it did 3.6 s in.',
+  );
+  assert.equal(
+    observations({ ...fastMetrics, ready: { ...readySeen, readyMs: null, watchedUntilMs: 18_600 } })[0],
+    '"#store-search" was not ready when lowend stopped watching for it, 18.6 s in.',
+  );
+  assert.equal(
+    observations({ ...fastMetrics, ready: { ...readySeen, matched: false, readyMs: null, watchedUntilMs: 18_600 } })[0],
+    'Nothing on the page matched "#store-search" in the 18.6 s lowend watched for it.',
+  );
+});
+
+test('renderText and renderMarkdown: a row and a line of runs for the --ready element', () => {
+  const report = sampleReport();
+  assert.equal(renderText(report, false).includes('Ready'), false, 'no row without --ready');
+
+  report.setup.ready = { selector: '#store-search', scrollTo: null, waitMs: 15_000 };
+  report.sides.computer = { ...report.sides.computer, metrics: { ...fastMetrics, ready: { ...readySeen, readyMs: 400 } }, runsReadyMs: [400, 410, 390] };
+  report.sides.phone = { ...report.sides.phone, metrics: { ...fullMetrics, ready: readySeen }, runsReadyMs: [3500, null, 3400] };
+  const text = renderText(report, false);
+  assert.match(text, /Ready: #store-search\s+0\.4 s\s+3\.5 s/);
+  assert.match(text, /on the phone\. Ready: 0\.4 s, 0\.4 s, 0\.4 s on this computer; 3\.5 s, not ready, 3\.4 s on the phone\./);
+  const markdown = renderMarkdown(report);
+  assert.match(markdown, /\| Ready: #store-search \| 0\.4 s \| 3\.5 s \|/);
+  assert.match(markdown, /"Ready" is the first moment the element matching `#store-search` is on the page, drawn and not disabled\./);
+
+  report.setup.ready.scrollTo = '#stores';
+  report.sides.phone = { ...report.sides.phone, metrics: { ...fullMetrics, ready: readyAfterScroll }, runsWaitAfterScrollMs: [2500, 2600, null] };
+  report.sides.computer = { ...report.sides.computer, runsWaitAfterScrollMs: [0, 0, 0] };
+  const scrolled = renderText(report, false);
+  assert.match(scrolled, /Ready: #store-search\s+0\.4 s\s+2\.5 s after the scroll at 3\.6 s/);
+  assert.match(scrolled, /Ready after the scroll: 0\.0 s, 0\.0 s, 0\.0 s on this computer; 2\.5 s, 2\.6 s, not ready on the phone\./);
 });
 
 test('renderText: a real phone is described as one', () => {

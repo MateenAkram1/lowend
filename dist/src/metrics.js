@@ -131,6 +131,21 @@ export function blockedTime(tasks, fromMs, toMs) {
     }
     return total;
 }
+/** Rounds what was seen of the `--ready` element and works out the wait after the scroll. */
+export function readyMetrics(seen) {
+    const whole = (value) => (value === null ? null : Math.round(value));
+    const readyMs = whole(seen.readyMs);
+    const scrolledMs = whole(seen.scrolledMs);
+    return {
+        selector: seen.selector,
+        scrollTo: seen.scrollTo,
+        matched: seen.matched,
+        readyMs,
+        scrolledMs,
+        watchedUntilMs: Math.round(seen.watchedUntilMs),
+        waitAfterScrollMs: readyMs === null || scrolledMs === null ? null : Math.max(0, readyMs - scrolledMs),
+    };
+}
 export function computeMetrics(facts) {
     const { page, pageOffsetMs: offset, requests, pageUrl } = facts;
     const shift = (value) => value === null || value === undefined || value <= 0 ? null : value + offset;
@@ -232,5 +247,6 @@ export function computeMetrics(facts) {
         domNodes: page?.domNodes ?? 0,
         observedMs: Math.round(facts.observedMs),
         timedOut: facts.timedOut,
+        ready: facts.ready ? readyMetrics(facts.ready) : null,
     };
 }

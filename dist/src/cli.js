@@ -24,6 +24,8 @@ Options for race
   --runs <n>             Load n times per side and report the median (default: 1)
   --timeout <seconds>    Stop watching a load after this long (default: 60)
   --budget <seconds>     Exit with code 2 if the phone needs longer than this to be usable
+  --ready <selector>     Also time when this element is ready: on the page, drawn and not disabled
+  --scroll-to <selector> With --ready: once the page has settled, scroll this element into view first
   --out <dir>            Folder for the files (default: lowend-out/<page>-<time>)
   --no-video             Do not write the MP4
   --no-gif               Do not write the GIF
@@ -67,6 +69,8 @@ async function main(argv) {
                 runs: { type: 'string' },
                 timeout: { type: 'string' },
                 budget: { type: 'string' },
+                ready: { type: 'string' },
+                'scroll-to': { type: 'string' },
                 out: { type: 'string' },
                 'no-video': { type: 'boolean' },
                 'no-gif': { type: 'boolean' },
@@ -128,6 +132,15 @@ async function main(argv) {
         if (values.device && values.phone)
             throw new UserError('--phone picks a phone to emulate; it cannot be combined with --device.');
         const budgetSeconds = values.budget === undefined ? null : numberOption('budget', values.budget, 0, 0.1, 600);
+        const ready = values.ready?.trim();
+        const scrollTo = values['scroll-to']?.trim();
+        if (ready === '')
+            throw new UserError('--ready needs a CSS selector.', 'For example: --ready "#search"');
+        if (scrollTo === '')
+            throw new UserError('--scroll-to needs a CSS selector.', 'For example: --scroll-to "#stores"');
+        if (scrollTo !== undefined && ready === undefined) {
+            throw new UserError('--scroll-to goes with --ready: it says where to scroll before lowend waits for that element.');
+        }
         const { report, outDir } = await race({
             url,
             phone: values.phone ?? 'low-tier',
@@ -137,6 +150,8 @@ async function main(argv) {
             ...(values.out ? { outDir: values.out } : {}),
             runs: numberOption('runs', values.runs, 1, 1, 9, true),
             timeoutMs: numberOption('timeout', values.timeout, 60, 5, 600) * 1000,
+            ...(ready !== undefined ? { ready } : {}),
+            ...(scrollTo !== undefined ? { scrollTo } : {}),
             video: !values['no-video'],
             gif: !values['no-gif'],
             ...chrome,

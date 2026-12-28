@@ -3,13 +3,13 @@ import { writeFileSync } from 'node:fs';
 import { arch, cpus, type as osType } from 'node:os';
 import { join, resolve } from 'node:path';
 import { findThrottleRate, measureScore } from './benchmark.js';
-import { capturePage, warmUp } from './capture.js';
+import { READY_WAIT_MS, capturePage, warmUp } from './capture.js';
 import { launchChrome, openPage } from './chrome.js';
 import { compose } from './compose.js';
 import { QUIET_WINDOW_MS, computeMetrics } from './metrics.js';
 import { connectPhone, isLocalHost } from './phone.js';
 import { resolveNetwork, resolveProfile, toNetworkConditions } from './profiles.js';
-import { observations, renderMarkdown, summarize, toolVersion } from './report.js';
+import { observations, readyText, renderMarkdown, summarize, toolVersion } from './report.js';
 import { UserError, formatSeconds, slugify, timestampSlug } from './util.js';
 /** Accepts "example.com" as well as full addresses; local addresses default to http. */
 export function normalizeUrl(input) {
@@ -44,9 +44,10 @@ function describe(metrics) {
     if (metrics.visibleMs === null)
         return `nothing on screen after ${Math.round(metrics.observedMs / 1000)} s`;
     const visible = `visible after ${formatSeconds(metrics.visibleMs)}`;
-    return metrics.usableMs === null
+    const usable = metrics.usableMs === null
         ? `${visible}, still busy after ${Math.round(metrics.observedMs / 1000)} s`
         : `${visible}, usable after ${formatSeconds(metrics.usableMs)}`;
+    return metrics.ready ? `${usable}; ${metrics.ready.selector}: ${readyText(metrics.ready)}` : usable;
 }
 /** The run in the middle when ordered by time to usable; a run that never settled counts as slowest. */
 export function medianRun(runs) {
@@ -68,6 +69,7 @@ async function loadOnce(cdp, options, isolated) {
             observedMs: capture.observedMs,
             timedOut: capture.timedOut,
             quietWindowMs: options.quietWindowMs,
+            ready: capture.ready,
         });
         return { capture, metrics };
     }
@@ -159,7 +161,8 @@ export async function race(options) {
     const started = new Date();
     const outDir = resolve(options.outDir ?? join('lowend-out', `${slugify(displayTitle(url))}-${timestampSlug(started)}`));
     const { log } = options;
-    const base = { url, timeoutMs: options.timeoutMs, quietWindowMs: QUIET_WINDOW_MS };
+    const ready = options.ready === undefined ? null : { selector: options.ready, scrollTo: options.scrollTo ?? null };
+    const base = { url, timeoutMs: options.timeoutMs, quietWindowMs: QUIET_WINDOW_MS, ...(ready ? { ready } : {}) };
     log('Starting Chrome…');
     const browser = await launchChrome(options.chromePath ? { chromePath: options.chromePath } : {});
     let phone = null;
@@ -222,6 +225,17 @@ export async function race(options) {
         if (displayTitle(computerRun.capture.finalUrl) !== displayTitle(finalUrl)) {
             warnings.push(`The two sides ended on different addresses: ${computerRun.capture.finalUrl} and ${finalUrl}.`);
         }
+        for (const [where, run] of [['this computer', computerRun], ['the phone', phoneRun]]) {
+            const seen = run.metrics.ready;
+            if (!seen)
+                continue;
+            if (!seen.matched)
+                warnings.push(`Nothing on the page matched --ready "${seen.selector}" on ${where}.`);
+            if (seen.scrollTo !== null && seen.scrolledMs === null) {
+                const why = run.metrics.timedOut ? 'the page had not settled when lowend stopped watching' : `nothing matched "${seen.scrollTo}"`;
+                warnings.push(`lowend did not scroll on ${where}: ${why}.`);
+            }
+        }
         const side = (label, sublabel, run) => ({
             label,
             sublabel,
@@ -258,6 +272,13 @@ export async function race(options) {
         if (options.video && !composed.video) {
             warnings.push('This browser cannot encode H.264 video, so no MP4 was written. Google Chrome can; the GIF does not need it.');
         }
+        // Every run's ready time, and with a scroll every run's wait after it.
+        const readyRuns = (runs) => ready
+            ? {
+                runsReadyMs: runs.map((run) => run.metrics.ready?.readyMs ?? null),
+                ...(ready.scrollTo !== null ? { runsWaitAfterScrollMs: runs.map((run) => run.metrics.ready?.waitAfterScrollMs ?? null) } : {}),
+            }
+            : {};
         const report = {
             tool: 'lowend',
             version: toolVersion(),
@@ -277,6 +298,7 @@ export async function race(options) {
                 runs: options.runs,
                 quietWindowMs: QUIET_WINDOW_MS,
                 timeoutMs: options.timeoutMs,
+                ...(ready ? { ready: { ...ready, waitMs: READY_WAIT_MS } } : {}),
             },
             sides: {
                 computer: {
@@ -284,12 +306,14 @@ export async function race(options) {
                     sublabel: computerSublabel,
                     metrics: computerRun.metrics,
                     runsUsableMs: computerRuns.map((run) => run.metrics.usableMs),
+                    ...readyRuns(computerRuns),
                 },
                 phone: {
                     label: phone.label,
                     sublabel: phone.sublabel,
                     metrics: phoneRun.metrics,
                     runsUsableMs: phoneRuns.map((run) => run.metrics.usableMs),
+                    ...readyRuns(phoneRuns),
                 },
             },
             comparison,

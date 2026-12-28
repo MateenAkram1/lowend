@@ -108,6 +108,7 @@ network events Chrome reports.
 | First paint | First Contentful Paint: the first text or image |
 | Main content visible | Largest Contentful Paint: the largest text block or image in view |
 | Usable | defined below |
+| Ready: *selector* | only with `--ready`: when that element was ready, defined below |
 | Main thread blocked | for each long task between first paint and usable, the time beyond 50 ms, added up (the idea of Total Blocking Time) |
 | Longest task | the longest single long task |
 | Page load event | the browser's `load` event |
@@ -173,6 +174,56 @@ without this rule one of them would keep every load going to the end.
 
 Otherwise lowend stops at `--timeout` (60 seconds unless you change it).
 
+### Ready (with `--ready`)
+
+Usable says when the page answers. It does not say when one feature on it
+works: a search box that is switched on once its index is built, a chart
+that is drawn late. `--ready <selector>` times one such element.
+
+An element is **ready** at the first moment it is
+
+1. on the page: the first element in the page's own document that matches
+   the CSS selector (not inside a frame or a shadow root),
+2. drawn: it takes up room, and it is not `visibility: hidden`. It need not
+   be on screen; an element below the first screen counts, and
+3. not disabled: neither `disabled` nor `aria-disabled="true"`.
+
+A timer in the page looks every 50 ms, starting before the page's own scripts
+run. A timer cannot fire while a long task holds the main thread, so the time
+reported is that of the first look after the element became ready: up to
+50 ms late on an idle page, and at the end of the long task on a busy one.
+
+lowend sees what the page shows, not whether the feature works. A field that
+is enabled before its code is attached is called ready too early. Name an
+element that is there, or enabled, only once the feature works: a result
+row, the drawing inside a chart.
+
+**How long lowend looks.** While the load is recorded, and then for up to 15
+seconds more, stopping as soon as the element is ready. If it is not ready by
+then, the report says "not ready after N s", or "not on the page" if nothing
+ever matched. It does not make up a number. On a page that never settled,
+lowend reads what was seen by `--timeout` and waits no longer.
+
+**With `--scroll-to <selector>`.** Some features start only when the visitor
+reaches them. Once the load is recorded, lowend scrolls that element to the
+top of the screen in one step, as a link to it would, and then looks for up
+to 15 seconds. The report gives the moment of the scroll and the wait from
+the scroll until the element was ready. An element that was ready before
+the scroll has a wait of zero, and the report says "before the scroll".
+lowend scrolls only on a page that settled. It does not tap, type or focus,
+so a feature that starts on one of those cannot be timed this way.
+
+**What stays out of the other numbers.** The load is recorded first: the
+film ends, and the requests, bytes and long tasks are counted, before lowend
+scrolls or waits. Whatever the scroll sets off is in none of them. The look
+every 50 ms is one selector lookup; on the page used to test it, three-run
+races with and without `--ready` differed by less than the spread between
+runs.
+
+With `--runs`, the run reported is still the median by usable time.
+`runsReadyMs` in `report.json` lists the ready time of every run, and
+`runsWaitAfterScrollMs` every wait after the scroll.
+
 ## The video
 
 The video is drawn at 30 frames a second. At each instant, each side shows the
@@ -216,7 +267,8 @@ Other things to keep in mind:
   versions of a page; lowend then reports and films the median run and lists
   all of them.
 - **Only the load is measured.** Not scrolling, typing, or moving between
-  pages.
+  pages. The one exception is `--ready` with `--scroll-to`, which times one
+  element after one scroll.
 - **"Usable" is a rule, not a person.** A page that shows its main content
   and then waits idle for more than two seconds before doing more work is
   called usable at the earlier moment. A third-party script that never

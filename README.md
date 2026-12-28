@@ -128,11 +128,23 @@ source, and the limits.
 | `--runs <n>` | Load n times per side and report the median |
 | `--timeout <seconds>` | Stop watching a load after this long (default 60) |
 | `--budget <seconds>` | Exit with code 2 if the phone needs longer than this to be usable |
+| `--ready <selector>` | Also time one feature: when this element is on the page, drawn and not disabled |
+| `--scroll-to <selector>` | With `--ready`: once the page has settled, scroll this element into view, then time the wait |
 | `--out <dir>` | Where to write the files (default `lowend-out/<page>-<time>`) |
 | `--no-video`, `--no-gif` | Skip the MP4 or the GIF |
 | `--json` | Print the report as JSON |
 | `--device` | Use a real Android phone over USB instead of emulating one |
 | `--chrome <path>` | The Chrome to use (or set `CHROME_PATH`) |
+
+Usable says when the page answers taps, not when a feature on it works.
+`--ready '#search'` adds a row for one element, and `--scroll-to '#stores'`
+times a feature that only starts when the visitor gets to it:
+
+```text
+                         This computer                     Low-tier phone
+  Usable                 0.1 s                             1.5 s
+  Ready: #store-search   0.2 s after the scroll at 2.3 s   2.8 s after the scroll at 3.8 s
+```
 
 Also: `lowend calibrate` shows how your computer compares with the phone
 profiles, and `lowend devices` lists the profiles.

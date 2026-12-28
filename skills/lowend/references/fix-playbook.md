@@ -118,17 +118,44 @@ with the measured cost of each, and wait for a yes.
 - Go through the tag manager. Remove tags nobody uses, duplicates, and the
   second and third analytics tools.
 - Where a script supports it, run it in a web worker, off the main thread.
+  The race cannot show what that costs on a phone: see "What the race does
+  not show" below.
 
 ### One very long task
 
-How to tell: `longestTaskMs` is in the seconds.
+How to tell: `longestTaskMs` is in the seconds. Find out what the task is
+for before you choose. The fixes are listed best first.
 
+- Do less at start-up. Do the work when the visitor first reaches for the
+  feature: scrolls to it, focuses it, taps it. This is the only fix here
+  that takes the work away, for every visitor who never uses the feature.
+  The feature stays, so this is a change in how it loads, not a removal.
+  Visitors who do use it wait at that moment instead: measure that wait
+  (`--ready` with `--scroll-to`, step 4 of the skill) and put it in the
+  report. Reserve the room of anything that is now drawn late
+  (section 7).
 - Break the work into pieces and give the main thread back between them
   (`await scheduler.yield()` where the browser has it, a timer otherwise).
-- Do less at start-up; do the rest when it is needed.
+  The page then answers taps while the work goes on. Do this as well when
+  the work starts on demand, or the page freezes at the moment the visitor
+  reaches for the feature.
 - Move pure computation to a Web Worker.
 - Do not read layout and write styles in turns inside a loop. Read first,
   then write.
+
+### What the race does not show
+
+Two of the fixes above make the numbers look better than the visit is.
+
+- **Work in short pieces.** The phone still does all of it. Whatever waits
+  for the result is ready no sooner than before, and pieces shorter than
+  50 ms no longer appear in `topScripts`, `blockedMs` or `longestTaskMs`.
+  Report it as "the page answers sooner", not as "the feature is faster".
+- **Work in a web worker.** The emulated phone slows the page's main thread
+  only. A worker runs at this computer's full speed, so the race shows the
+  work as almost free. On a real phone the worker is slow too, and what
+  waits for it arrives late. Report the gain as overstated, or measure on a
+  real phone with `--device`.
 
 ### A script that arrives late
 
@@ -209,5 +236,9 @@ version the project uses before you write code.
 - Preloading everything. Preloads compete with each other and with the page.
 - Inlining megabytes of CSS, script or data into the HTML.
 - A spinner or a large placeholder. The number moves; the wait does not.
+- Calling a feature faster because the page became usable sooner. Work that
+  was split into pieces or moved to a worker still has to finish before the
+  feature is ready.
+- Trusting the race for work in a web worker. Workers are not slowed down.
 - Removing a feature without asking.
 - Trusting one run. Use `--runs 3` and look at all three.

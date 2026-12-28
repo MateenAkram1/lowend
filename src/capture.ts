@@ -2,7 +2,7 @@
 
 import type { Cdp, Json, Session } from './cdp.js';
 import { openPage } from './chrome.js';
-import { isNetworkUrl, quietAt, type PageObservation, type RequestRecord } from './metrics.js';
+import { isNetworkUrl, quietAt, type PageObservation, type ReadyObservation, type RequestRecord } from './metrics.js';
 import type { NetworkConditions, Viewport } from './profiles.js';
 import { UserError, sleep } from './util.js';
 
@@ -25,6 +25,12 @@ export interface CaptureOptions {
   timeoutMs: number;
   /** How long the network and the main thread must stay quiet before the load counts as settled. */
   quietWindowMs: number;
+  /**
+   * An element to time: when it is first on the page, drawn and not disabled.
+   * With `scrollTo`, lowend scrolls that element into view once the page has
+   * settled, as a visitor who jumps there would, and goes on watching.
+   */
+  ready?: { selector: string; scrollTo: string | null };
 }
 
 export interface Capture {
@@ -44,7 +50,13 @@ export interface Capture {
   domContentLoadedMs: number | null;
   observedMs: number;
   timedOut: boolean;
+  /** What became of the element named in `ready`; null when none was named. */
+  ready: ReadyObservation | null;
 }
+
+/** Once the page has settled, lowend watches this much longer for the `ready` element. */
+export const READY_WAIT_MS = 15_000;
+const READY_POLL_EVERY_MS = 100;
 
 /** Keep at most 30 frames a second: the video has no more. */
 const MIN_FRAME_GAP_MS = 1000 / 30;
@@ -146,6 +158,97 @@ export function observe(): void {
       cost[1] += 1;
     }
   });
+}
+
+/**
+ * Runs inside the page before any of its own scripts, when an element is to
+ * be timed. Twenty times a second it looks whether the element is ready: on
+ * the page, drawn and not disabled. It is sent as source text, so it must not
+ * refer to anything outside its own body.
+ */
+export function watchReady(selector: string): void {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const w = window as any;
+  if (w !== w.top || w.__lowendReady) return;
+  const state = { matched: false, readyAt: null as number | null, check: () => {} };
+  Object.defineProperty(w, '__lowendReady', { value: state });
+  let timer = 0;
+  state.check = () => {
+    if (state.readyAt !== null) return;
+    const element = w.document.querySelector(selector);
+    if (!element) return;
+    state.matched = true;
+    if (element.matches(':disabled') || element.getAttribute('aria-disabled') === 'true') return;
+    // Drawn: it takes up room on the page and is not hidden.
+    if (element.getClientRects().length === 0 || w.getComputedStyle(element).visibility === 'hidden') return;
+    state.readyAt = w.performance.now();
+    w.clearInterval(timer);
+  };
+  timer = w.setInterval(state.check, 50);
+  state.check();
+}
+
+/** Asks the page what it has seen of the element so far. */
+const READY_EXPRESSION = `(() => {
+  const s = window.__lowendReady;
+  if (!s) return null;
+  s.check();
+  return JSON.stringify({ matched: s.matched, readyAt: s.readyAt, now: performance.now(), timeOrigin: performance.timeOrigin });
+})()`;
+
+/** Scrolls the first element that matches into view and says when; null when nothing matches. */
+function scrollExpression(selector: string): string {
+  return `(() => {
+  const element = document.querySelector(${JSON.stringify(selector)});
+  if (!element) return null;
+  element.scrollIntoView({ block: 'start', behavior: 'instant' });
+  return performance.now();
+})()`;
+}
+
+function validSelectorExpression(selector: string): string {
+  return `(() => { try { document.querySelector(${JSON.stringify(selector)}); return true; } catch { return false; } })()`;
+}
+
+/** What the page said about the element. Times are on the page's own clock. */
+interface ReadySeen {
+  matched: boolean;
+  readyAt: number | null;
+  now: number;
+  timeOrigin: number;
+}
+
+/**
+ * Watches for the element after the load has been recorded. On a page that
+ * settled: scrolls if asked to, then waits until the element is ready or
+ * READY_WAIT_MS have passed. On a page that never settled, the time is already
+ * used up, so it only reads what the page saw.
+ */
+async function followReady(
+  session: Session,
+  ready: { selector: string; scrollTo: string | null },
+  settled: boolean,
+): Promise<{ seen: ReadySeen | null; scrolledAt: number | null }> {
+  const read = async (): Promise<ReadySeen | null> => {
+    try {
+      const text = await session.evaluate<string | null>(READY_EXPRESSION, { timeoutMs: 20_000 });
+      return text ? (JSON.parse(text) as ReadySeen) : null;
+    } catch {
+      return null;
+    }
+  };
+  let scrolledAt: number | null = null;
+  if (!settled) return { seen: await read(), scrolledAt };
+  if (ready.scrollTo !== null) {
+    scrolledAt = await session.evaluate<number | null>(scrollExpression(ready.scrollTo), { timeoutMs: 20_000 }).catch(() => null);
+  }
+  const deadline = Date.now() + READY_WAIT_MS;
+  let seen = await read();
+  while ((seen === null || seen.readyAt === null) && Date.now() < deadline) {
+    await sleep(READY_POLL_EVERY_MS);
+    seen = (await read()) ?? seen;
+  }
+  return { seen, scrolledAt };
 }
 
 /** Asks the page for its paint times and for the long tasks lowend has not seen yet. */
@@ -328,6 +431,16 @@ export async function capturePage(session: Session, options: CaptureOptions): Pr
   }
   if (options.network) await applyNetwork(session, options.network);
   await session.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${observe.toString()})()` });
+  if (options.ready) {
+    for (const [flag, selector] of [['--ready', options.ready.selector], ['--scroll-to', options.ready.scrollTo]] as const) {
+      if (selector === null) continue;
+      if (!(await session.evaluate<boolean>(validSelectorExpression(selector)))) {
+        throw new UserError(`${flag}: ${JSON.stringify(selector)} is not a CSS selector.`, 'Give a selector such as "#search" or ".results li".');
+      }
+    }
+    const source = `(${watchReady.toString()})(${JSON.stringify(options.ready.selector)})`;
+    await session.send('Page.addScriptToEvaluateOnNewDocument', { source });
+  }
   const mainFrameId: string = (await session.send('Page.getFrameTree')).frameTree.frame.id;
 
   // Screen frames. Chrome sends one whenever the picture changes and waits for an acknowledgement.
@@ -450,6 +563,7 @@ export async function capturePage(session: Session, options: CaptureOptions): Pr
   );
 
   let timedOut = false;
+  let settled = false;
   let lastPoll: Poll | null = null;
   let lastPollAt = 0;
   let pollStartedAt = 0;
@@ -550,7 +664,10 @@ export async function capturePage(session: Session, options: CaptureOptions): Pr
         observedUntilMs: latest.now,
         windowMs: quiet,
       });
-      if (quietSince !== null) break;
+      if (quietSince !== null) {
+        settled = true;
+        break;
+      }
     }
 
     await session.send('Page.stopScreencast').catch(() => {});
@@ -597,6 +714,24 @@ export async function capturePage(session: Session, options: CaptureOptions): Pr
     .map((frame) => ({ t: Math.max(0, frame.wallMs - zeroWallMs), jpeg: frame.jpeg }))
     .sort((a, b) => a.t - b.t);
   const size = frames.length > 0 ? jpegSize(frames[frames.length - 1]!.jpeg) : null;
+  const observedMs = page ? page.now + pageOffsetMs : Date.now() - startedAt;
+
+  // The load is recorded and its listeners are gone, so nothing from here on reaches
+  // the film or the load's numbers: neither the scroll nor what the page loads because of it.
+  let ready: ReadyObservation | null = null;
+  if (options.ready) {
+    const { seen, scrolledAt } = await followReady(session, options.ready, settled && page !== null);
+    const sinceNavigation = (pageClockMs: number | null): number | null =>
+      pageClockMs === null || seen === null ? null : pageClockMs + seen.timeOrigin - zeroWallMs;
+    ready = {
+      selector: options.ready.selector,
+      scrollTo: options.ready.scrollTo,
+      matched: seen?.matched ?? false,
+      readyMs: sinceNavigation(seen?.readyAt ?? null),
+      scrolledMs: sinceNavigation(scrolledAt),
+      watchedUntilMs: sinceNavigation(seen?.now ?? null) ?? observedMs,
+    };
+  }
 
   return {
     url: options.url,
@@ -622,7 +757,8 @@ export async function capturePage(session: Session, options: CaptureOptions): Pr
     })),
     loadEventMs: relative(loadTs),
     domContentLoadedMs: relative(domContentLoadedTs),
-    observedMs: page ? page.now + pageOffsetMs : Date.now() - startedAt,
+    observedMs,
     timedOut,
+    ready,
   };
 }
