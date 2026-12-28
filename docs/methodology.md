@@ -174,6 +174,19 @@ without this rule one of them would keep every load going to the end.
 
 Otherwise lowend stops at `--timeout` (60 seconds unless you change it).
 
+### A page that answers with an error
+
+lowend measures whatever the address returns. When the page itself answers
+with an HTTP error (a status of 400 or higher, such as 404 or 502), the
+numbers are those of the error page, which is usually small and fast. The
+report then carries a warning, and `runsHttpStatus` in `report.json` lists
+the status of the page in every run (0 where lowend saw none).
+
+With `--budget`, an error in any run on the phone fails the check with exit
+code 2, whatever the time: a site that is down must not pass for a fast one.
+Only the page's own status counts. A script or an image that fails does not
+fail the check.
+
 ### Ready (with `--ready`)
 
 Usable says when the page answers. It does not say when one feature on it

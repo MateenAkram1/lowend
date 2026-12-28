@@ -83,6 +83,9 @@ before(async () => {
       setTimeout(() => response.writeHead(200, { 'content-type': 'text/css' }).end(STYLES), 150);
     } else if (request.url === '/app.js') {
       response.writeHead(200, { 'content-type': 'text/javascript' }).end(SCRIPT);
+    } else if (request.url === '/broken') {
+      // What a proxy sends when the site behind it is down: small, and so very fast.
+      response.writeHead(502, { 'content-type': 'text/html' }).end('<!doctype html><title>502</title><h1>502 Bad Gateway</h1>');
     } else {
       response.writeHead(404).end();
     }
@@ -219,6 +222,30 @@ test('command line: JSON output and the budget exit code', { skip: hasChrome() ?
   const within = await runCli([...common, '--budget', '120']);
   assert.equal(within.code, 0, within.stderr);
   assert.deepEqual(within.profilesLeft, []);
+});
+
+test('command line: an error page fails the budget, however fast it is', { skip: hasChrome() ? false : 'no Chrome on this machine', timeout: 240_000 }, async () => {
+  const common = ['race', `${url}broken`, '--phone', 'mid-tier', '--network', 'none', '--no-video', '--no-gif', '--json'];
+
+  // The 502 page is tiny and usable long before two minutes are up, and still it fails.
+  const broken = await runCli([...common, '--out', join(outDir, 'broken'), '--budget', '120']);
+  assert.equal(broken.code, 2, broken.stderr);
+  assert.match(broken.stderr, /Budget not met: the page answered with HTTP 502 on the Mid-tier phone\. The time of an error page does not count\./);
+  const report = JSON.parse(broken.stdout) as RaceReport;
+  assert.deepEqual(report.sides.phone.runsHttpStatus, [502]);
+  assert.deepEqual(report.sides.computer.runsHttpStatus, [502]);
+  assert.equal(typeof report.sides.phone.metrics.usableMs, 'number', 'the error page itself was usable');
+  assert.ok(report.sides.phone.metrics.usableMs! < 120_000);
+  assert.ok(
+    report.warnings.includes('The page answered with HTTP 502 on the phone. These are the times of an error page.'),
+    report.warnings.join(' | '),
+  );
+  assert.deepEqual(broken.profilesLeft, []);
+
+  // Without a budget lowend only measures, so the same page is reported with a warning.
+  const measured = await runCli([...common, '--out', join(outDir, 'broken-measured')]);
+  assert.equal(measured.code, 0, measured.stderr);
+  assert.deepEqual(measured.profilesLeft, []);
 });
 
 test('command line: --ready with --scroll-to times what waits for the visitor', { skip: hasChrome() ? false : 'no Chrome on this machine', timeout: 240_000 }, async () => {

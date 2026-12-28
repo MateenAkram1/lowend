@@ -15,7 +15,7 @@ import type { Metrics, ReadyMetrics } from '../src/metrics.js';
 import { isLocalHost, phoneName } from '../src/phone.js';
 import { NETWORKS, loadBundledProfiles, resolveNetwork, resolveProfile, toNetworkConditions, validateProfile } from '../src/profiles.js';
 import { displayTitle, medianRun, normalizeUrl } from '../src/race.js';
-import { observations, readyText, renderMarkdown, renderText, summarize, toolVersion, type RaceReport } from '../src/report.js';
+import { budgetFailure, httpErrors, observations, readyText, renderMarkdown, renderText, summarize, toolVersion, type RaceReport } from '../src/report.js';
 import { UserError, ellipsize, formatBytes, formatMs, formatRatio, formatSeconds, median, slugify, timestampSlug } from '../src/util.js';
 
 // Profiles
@@ -289,8 +289,8 @@ function sampleReport(): RaceReport {
       timeoutMs: 60_000,
     },
     sides: {
-      computer: { label: 'This computer', sublabel: 'no throttling', metrics: fastMetrics, runsUsableMs: [1500, 1400, 1600] },
-      phone: { label: 'Low-tier phone', sublabel: 'emulated', metrics: fullMetrics, runsUsableMs: [16_000, null, 15_000] },
+      computer: { label: 'This computer', sublabel: 'no throttling', metrics: fastMetrics, runsUsableMs: [1500, 1400, 1600], runsHttpStatus: [200, 200, 200] },
+      phone: { label: 'Low-tier phone', sublabel: 'emulated', metrics: fullMetrics, runsUsableMs: [16_000, null, 15_000], runsHttpStatus: [200, 200, 200] },
     },
     comparison: summarize(fastMetrics, fullMetrics, 'Low-tier phone'),
     observations: observations(fullMetrics),
@@ -509,4 +509,29 @@ test('formatting helpers', () => {
   assert.equal(timestampSlug(new Date(2026, 11, 26, 14, 10, 11)), '20261226-141011');
   assert.equal(ellipsize('abcdefghijklmnopqrstuvwxyz', 11), 'abcdef…wxyz');
   assert.equal(ellipsize('short', 11), 'short');
+});
+
+test('budgetFailure: over the time, an error page, and a pass', () => {
+  const report = sampleReport();
+  const usableSeconds = report.sides.phone.metrics.usableMs! / 1000;
+  assert.equal(budgetFailure(report, usableSeconds + 1), null);
+  assert.match(budgetFailure(report, usableSeconds - 1)!, /^Over budget: the page took \d+\.\d s to be usable on the Low-tier phone; the budget is \d+\.\d s\.$/);
+
+  // An error page in any run on the phone fails the budget, however fast it loaded.
+  report.sides.phone.runsHttpStatus = [200, 502, 200];
+  assert.equal(
+    budgetFailure(report, 600),
+    'Budget not met: the page answered with HTTP 502 on the Low-tier phone. The time of an error page does not count.',
+  );
+
+  // The computer's side does not decide the budget, and a status of 0 means lowend saw none.
+  report.sides.phone.runsHttpStatus = [200, 0, 304];
+  report.sides.computer.runsHttpStatus = [404, 404, 404];
+  assert.equal(budgetFailure(report, 600), null);
+
+  report.sides.phone.metrics.usableMs = null;
+  assert.match(budgetFailure(report, 600)!, /^Over budget: the page was still busy when lowend stopped watching on the Low-tier phone/);
+
+  assert.equal(httpErrors([200, 304, 0]), null);
+  assert.equal(httpErrors([502, 200, 502, 404]), '502 and 404');
 });

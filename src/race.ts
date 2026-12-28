@@ -13,7 +13,7 @@ import { QUIET_WINDOW_MS, computeMetrics, type Metrics } from './metrics.js';
 import type { ComposeConfig, SideConfig } from './page/compositor.js';
 import { connectPhone, isLocalHost } from './phone.js';
 import { resolveNetwork, resolveProfile, toNetworkConditions, type DeviceProfile, type NetworkProfile, type Viewport } from './profiles.js';
-import { observations, readyText, renderMarkdown, summarize, toolVersion, type PhoneSetup, type RaceReport } from './report.js';
+import { httpErrors, observations, readyText, renderMarkdown, summarize, toolVersion, type PhoneSetup, type RaceReport } from './report.js';
 import { UserError, formatSeconds, slugify, timestampSlug } from './util.js';
 
 export interface RaceOptions {
@@ -310,8 +310,14 @@ export async function race(options: RaceOptions): Promise<RaceResult> {
     const comparison = summarize(computerRun.metrics, phoneRun.metrics, phone.label);
 
     const warnings = [...phone.warnings];
-    for (const [where, run] of [['this computer', computerRun], ['the phone', phoneRun]] as const) {
-      if (run.capture.documentStatus >= 400) warnings.push(`The page answered with HTTP ${run.capture.documentStatus} on ${where}.`);
+    for (const [where, runs] of [['this computer', computerRuns], ['the phone', phoneRuns]] as const) {
+      const statuses = runs.map((run) => run.capture.documentStatus);
+      const errors = httpErrors(statuses);
+      if (errors === null) continue;
+      const failed = statuses.filter((status) => status >= 400).length;
+      const howOften = runs.length === 1 ? '' : ` in ${failed} of ${runs.length} runs`;
+      const what = failed === runs.length ? 'These are the times of an error page.' : 'Those runs timed an error page.';
+      warnings.push(`The page answered with HTTP ${errors} on ${where}${howOften}. ${what}`);
     }
     if (displayTitle(computerRun.capture.finalUrl) !== displayTitle(finalUrl)) {
       warnings.push(`The two sides ended on different addresses: ${computerRun.capture.finalUrl} and ${finalUrl}.`);
@@ -400,6 +406,7 @@ export async function race(options: RaceOptions): Promise<RaceResult> {
           sublabel: computerSublabel,
           metrics: computerRun.metrics,
           runsUsableMs: computerRuns.map((run) => run.metrics.usableMs),
+          runsHttpStatus: computerRuns.map((run) => run.capture.documentStatus),
           ...readyRuns(computerRuns),
         },
         phone: {
@@ -407,6 +414,7 @@ export async function race(options: RaceOptions): Promise<RaceResult> {
           sublabel: phone.sublabel,
           metrics: phoneRun.metrics,
           runsUsableMs: phoneRuns.map((run) => run.metrics.usableMs),
+          runsHttpStatus: phoneRuns.map((run) => run.capture.documentStatus),
           ...readyRuns(phoneRuns),
         },
       },

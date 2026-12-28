@@ -20,6 +20,8 @@ export interface SideReport {
   metrics: Metrics;
   /** The usable time of every run on this side; null where the page was still busy at the end. */
   runsUsableMs: (number | null)[];
+  /** The HTTP status the page itself answered with in every run; 0 where lowend saw none. */
+  runsHttpStatus: number[];
   /** With `--ready`: when the element was ready in every run; null where it never was. */
   runsReadyMs?: (number | null)[];
   /** With `--scroll-to`: the wait from the scroll until the element was ready, in every run. */
@@ -112,6 +114,30 @@ export function summarize(computer: Metrics, phone: Metrics, phoneName: string):
 }
 
 /** When the `--ready` element was ready, in a few words, for a table cell or a progress line. */
+/** The HTTP error statuses (400 and up) among these, each once, e.g. "502" or "502 and 404"; null when there is none. */
+export function httpErrors(statuses: number[]): string | null {
+  const errors = [...new Set(statuses.filter((status) => status >= 400))];
+  return errors.length > 0 ? errors.join(' and ') : null;
+}
+
+/**
+ * With `--budget`: why this race fails it, or null when it passes.
+ * An error page is small and loads fast, so a run that got one fails whatever its time.
+ */
+export function budgetFailure(report: RaceReport, budgetSeconds: number): string | null {
+  const phone = report.sides.phone;
+  const errors = httpErrors(phone.runsHttpStatus);
+  if (errors !== null) {
+    return `Budget not met: the page answered with HTTP ${errors} on the ${phone.label}. The time of an error page does not count.`;
+  }
+  const usableMs = phone.metrics.usableMs;
+  if (usableMs === null || usableMs > budgetSeconds * 1000) {
+    const took = usableMs === null ? 'was still busy when lowend stopped watching' : `took ${formatSeconds(usableMs)} to be usable`;
+    return `Over budget: the page ${took} on the ${phone.label}; the budget is ${formatSeconds(budgetSeconds * 1000)}.`;
+  }
+  return null;
+}
+
 export function readyText(ready: ReadyMetrics): string {
   if (ready.readyMs === null) {
     return `${ready.matched ? 'not ready' : 'not on the page'} after ${formatSeconds(ready.watchedUntilMs)}`;

@@ -5,8 +5,8 @@ import { parseArgs } from 'node:util';
 import { calibrateDevice, calibrateHost, renderDeviceCalibration, renderHostCalibration } from './calibrate.js';
 import { NETWORKS, loadBundledProfiles } from './profiles.js';
 import { race } from './race.js';
-import { renderText, toolVersion } from './report.js';
-import { UserError, formatSeconds } from './util.js';
+import { budgetFailure, renderText, toolVersion } from './report.js';
+import { UserError } from './util.js';
 const HELP = `lowend ${toolVersion()}
 Film how a web page loads on a cheap Android phone, next to this computer.
 
@@ -23,7 +23,8 @@ Options for race
   --serial <id>          Which phone, when several are connected
   --runs <n>             Load n times per side and report the median (default: 1)
   --timeout <seconds>    Stop watching a load after this long (default: 60)
-  --budget <seconds>     Exit with code 2 if the phone needs longer than this to be usable
+  --budget <seconds>     Exit with code 2 if the phone needs longer than this to be usable,
+                         or if the page answers with an HTTP error
   --ready <selector>     Also time when this element is ready: on the page, drawn and not disabled
   --scroll-to <selector> With --ready: once the page has settled, scroll this element into view first
   --out <dir>            Folder for the files (default: lowend-out/<page>-<time>)
@@ -168,10 +169,9 @@ async function main(argv) {
             console.log(renderText(report, color, paths));
         }
         if (budgetSeconds !== null) {
-            const usableMs = report.sides.phone.metrics.usableMs;
-            if (usableMs === null || usableMs > budgetSeconds * 1000) {
-                const took = usableMs === null ? 'was still busy when lowend stopped watching' : `took ${formatSeconds(usableMs)} to be usable`;
-                log(`Over budget: the page ${took} on the ${report.sides.phone.label}; the budget is ${formatSeconds(budgetSeconds * 1000)}.`);
+            const failure = budgetFailure(report, budgetSeconds);
+            if (failure !== null) {
+                log(failure);
                 return 2;
             }
         }

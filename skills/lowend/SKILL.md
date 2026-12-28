@@ -49,7 +49,9 @@ Open `race.png`. It shows the last picture of both sides.
 - Is it the page you meant? A consent screen, a login, an error page or a
   bot check makes the numbers worthless. Say so and stop.
 - Do both sides show the same page? If not, they are not comparable.
-- Read `warnings` in `report.json`.
+- Read `warnings` in `report.json`. One of them says so when the page
+  answered with an HTTP error; `sides.phone.runsHttpStatus` has the status of
+  every run.
 
 ## 3. Find the largest gap
 
@@ -189,7 +191,7 @@ Give the person:
 |---|---|
 | `npx --yes github:MateenAkram1/lowend race <url> --phone mid-tier` | Race against a mid-range phone instead |
 | `npx --yes github:MateenAkram1/lowend race <url> --network slow-4g` | Slower network: `4g` (default), `slow-4g`, `3g`, `none` |
-| `npx --yes github:MateenAkram1/lowend race <url> --budget 8 --no-video --no-gif` | For CI: exits with code 2 if the phone needs more than 8 s to be usable |
+| `npx --yes github:MateenAkram1/lowend race <url> --budget 8 --no-video --no-gif` | For CI: exits with code 2 if the phone needs more than 8 s to be usable, or if the page answers with an HTTP error |
 | `npx --yes github:MateenAkram1/lowend race <url> --ready '#search' --scroll-to '#stores'` | Also time one feature: when `#search` is ready after a scroll to `#stores` (step 4) |
 | `npx --yes github:MateenAkram1/lowend race <url> --json` | Print the report as JSON instead of a table |
 | `npx --yes github:MateenAkram1/lowend race <url> --timeout 120` | Watch each load for up to 120 s |

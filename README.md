@@ -145,7 +145,7 @@ source, and the limits.
 | `--network <id>` | `4g` (default), `slow-4g`, `3g` or `none` |
 | `--runs <n>` | Load n times per side and report the median |
 | `--timeout <seconds>` | Stop watching a load after this long (default 60) |
-| `--budget <seconds>` | Exit with code 2 if the phone needs longer than this to be usable |
+| `--budget <seconds>` | Exit with code 2 if the phone needs longer than this to be usable, or if the page answers with an HTTP error |
 | `--ready <selector>` | Also time one feature: when this element is on the page, drawn and not disabled |
 | `--scroll-to <selector>` | With `--ready`: once the page has settled, scroll this element into view, then time the wait |
 | `--out <dir>` | Where to write the files (default `lowend-out/<page>-<time>`) |
@@ -174,7 +174,9 @@ profiles, and `lowend devices` lists the profiles.
 ```
 
 The step fails when the page needs more than eight seconds to be usable on
-the low-tier phone.
+the low-tier phone. It also fails when the page answers with an HTTP error
+(any 4xx or 5xx): an error page is small and fast, and must not pass for the
+real one.
 
 ## With a coding agent
 
