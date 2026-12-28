@@ -83,6 +83,7 @@ export function nextRate(rate, measuredScore, targetScore) {
 }
 /**
  * Finds the CPU throttling rate at which this page's benchmark score matches `targetScore`.
+ * When no attempt comes close enough, returns the closest one: always a rate that was measured.
  * Leaves the page unthrottled when it returns.
  */
 export async function findThrottleRate(session, targetScore) {
@@ -92,11 +93,13 @@ export async function findThrottleRate(session, targetScore) {
         return { rate: 1, hostScore: host.score, targetScore, achievedScore: host.score, hostTooSlow: host.score < targetScore * 0.9 };
     }
     let rate = nextRate(1, host.score, targetScore);
-    let achieved = host.score;
+    let best = { rate: 1, score: host.score };
     try {
         for (let attempt = 0; attempt < 5; attempt++) {
             await session.send('Emulation.setCPUThrottlingRate', { rate });
-            achieved = median([await runBenchmarkOnce(session), await runBenchmarkOnce(session)]);
+            const achieved = median([await runBenchmarkOnce(session), await runBenchmarkOnce(session)]);
+            if (Math.abs(achieved - targetScore) < Math.abs(best.score - targetScore))
+                best = { rate, score: achieved };
             if (Math.abs(achieved - targetScore) / targetScore <= 0.025)
                 break;
             const adjusted = nextRate(rate, achieved, targetScore);
@@ -108,5 +111,5 @@ export async function findThrottleRate(session, targetScore) {
     finally {
         await session.send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => { });
     }
-    return { rate, hostScore: host.score, targetScore, achievedScore: achieved, hostTooSlow: false };
+    return { rate: best.rate, hostScore: host.score, targetScore, achievedScore: best.score, hostTooSlow: false };
 }

@@ -33,6 +33,7 @@ each race lowend calibrates:
 2. It divides that score by the phone profile's score to get a first factor.
 3. It applies the factor, runs the benchmark again, and adjusts, up to five
    times, until the slowed-down score is within 2.5% of the profile's score.
+   If no attempt gets that close, it uses the closest one.
 
 The benchmark is Lighthouse's `BenchmarkIndex` (it builds strings and copies
 arrays), run for 250 ms per pass. Chrome DevTools calibrates its own
