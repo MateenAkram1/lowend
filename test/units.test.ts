@@ -7,9 +7,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { advertisedRamGb, parseDeviceList, parseProps } from '../src/adb.js';
-import { computeBenchmarkIndex, nextRate } from '../src/benchmark.js';
+import { computeBenchmarkIndex, findThrottleRate, nextRate } from '../src/benchmark.js';
 import { tierOf } from '../src/calibrate.js';
 import { androidUserAgent, jpegSize, keepFrame } from '../src/capture.js';
+import type { Session } from '../src/cdp.js';
 import { parseMajorVersion } from '../src/chrome.js';
 import type { Metrics, ReadyMetrics } from '../src/metrics.js';
 import { isLocalHost, phoneName } from '../src/phone.js';
@@ -478,6 +479,35 @@ test('nextRate: scale by how far the last attempt missed, within limits', () => 
   assert.equal(nextRate(12, 250, 264), 11.36);
   assert.equal(nextRate(1, 200, 264), 1, 'never speeds the computer up');
   assert.equal(nextRate(50, 3000, 10), 100, 'capped');
+});
+
+/** A page whose benchmark gives 3000 unthrottled, then these scores, one for each throttled attempt. */
+function pageScoring(attempts: number[]): { session: Session; scoreAt: Map<number, number> } {
+  const scoreAt = new Map<number, number>();
+  let score = 3000;
+  const session = {
+    send: async (_method: string, { rate }: { rate: number }) => {
+      if (rate === 1) return;
+      score = attempts.shift()!;
+      scoreAt.set(rate, score);
+    },
+    evaluate: async () => score,
+  };
+  return { session: session as unknown as Session, scoreAt };
+}
+
+test('findThrottleRate: stops at the first rate that is close enough', async () => {
+  const { session } = pageScoring([300, 265]);
+  const plan = await findThrottleRate(session, 264);
+  assert.equal(plan.rate, 12.91);
+  assert.equal(plan.achievedScore, 265);
+});
+
+test('findThrottleRate: when no attempt is close enough, gives the closest one with the score measured at it', async () => {
+  const { session, scoreAt } = pageScoring([350, 200, 280, 220, 330]);
+  const plan = await findThrottleRate(session, 264);
+  assert.equal(plan.achievedScore, 280);
+  assert.equal(scoreAt.get(plan.rate), 280, `the score at ${plan.rate}× was ${scoreAt.get(plan.rate)}`);
 });
 
 test('the benchmark runs outside a browser too and gives a positive score', () => {
