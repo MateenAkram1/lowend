@@ -1,0 +1,50 @@
+name: Publish to npm
+
+# Publishes the version in package.json to npm. Started by hand, from main:
+#   gh workflow run publish.yml
+# npm trusts this workflow by its file name (the "Trusted Publisher" setting of
+# the package on npmjs.com), so there is no token to keep and nobody signs in.
+# Renaming this file breaks that trust until the setting is changed to match.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # lets npm check that the publish comes from this workflow
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Stop if this version is already on npm
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ -n "$(npm view "lowend@$version" version 2>/dev/null)" ]; then
+            echo "lowend $version is already on npm. Raise the version in package.json first."
+            exit 1
+          fi
+          echo "Publishing lowend $version"
+      # No lockfile on purpose (see .npmrc); package.json pins exact versions.
+      - run: npm install
+      - run: npm test
+      - name: Check that dist/src matches the source
+        run: |
+          if [ -n "$(git status --porcelain -- dist/src)" ]; then
+            git status --short -- dist/src
+            echo "dist/src is out of date: run 'npm run compile' and commit the result."
+            exit 1
+          fi
+      # Trusted publishing needs npm 11.5.1 or newer. Node 24 comes with it.
+      - run: npm --version
+      - run: npm publish

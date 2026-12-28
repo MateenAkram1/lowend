@@ -76,6 +76,14 @@ Node 22 or newer. Chrome (or another Chromium browser) for anything that loads a
   `.claude-plugin/` carry no `version`: Claude Code then goes by the commit,
   so every push reaches plugin users. The npm version lives in `package.json`.
 
+## Releasing
+
+Raise `version` in `package.json`, push to `main`, wait for CI, then start
+the publish workflow: `gh workflow run publish.yml`. It tests again and
+publishes that version to npm. npm trusts the workflow by its file name
+(the package's "Trusted Publisher" setting on npmjs.com), so no token is
+kept anywhere. Only the maintainer starts it.
+
 ## Before you say a change is done
 
 Run `npm test`. If you touched capture, metrics or the video, also run a real
