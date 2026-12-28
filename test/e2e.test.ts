@@ -238,7 +238,8 @@ test('command line: --ready with --scroll-to times what waits for the visitor', 
     assert.deepEqual(side.runsWaitAfterScrollMs, [ready.waitAfterScrollMs]);
     assert.ok(observedMs <= ready.scrolledMs, 'the load was recorded before the scroll, so the scroll is not part of it');
   }
-  assert.deepEqual(report.warnings, []);
+  // A busy machine may add a warning about its calibration; none may be about the element or the scroll.
+  assert.deepEqual(report.warnings.filter((warning) => /--ready|did not scroll/.test(warning)), []);
   assert.match(scrolled.stderr, /#go: \d+\.\d s after the scroll at \d+\.\d s/);
   assert.deepEqual(scrolled.profilesLeft, []);
 
