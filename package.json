@@ -1,6 +1,6 @@
 {
   "name": "lowend",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Film how a website loads on a cheap Android phone, side by side with your own machine.",
   "type": "module",
   "bin": {
