@@ -1,16 +1,32 @@
 # lowend
 
-**Film how your website loads on a cheap Android phone, next to your own computer.**
+**Your website is fast. On your laptop.**
 
-One command loads a page twice: once on your computer as it is, once slowed
-down to the speed of a low-tier phone on 4G. It films both, puts them side by
-side on the same clock, and tells you how long the phone had to wait.
+lowend films how it loads on a cheap Android phone, next to your own computer.
 
 ![github.com/nodejs/node loading on a laptop and on an emulated low-tier phone, side by side](.github/demo.gif)
 
 *github.com/nodejs/node on 26 December 2026. Usable after 1.0 s on an Apple
 M1 Pro, and after 8.2 s on the emulated low-tier phone on 4G. Median of three
 loads.*
+
+Most of us never see this, because we build and test on fast machines. One
+command loads a page twice: once on your computer as it is, once slowed down
+to the speed of a low-tier phone on 4G.
+
+- **One command.** Nothing to install beyond Node and Chrome.
+- **One film.** Both loads side by side, on the same clock.
+- **The cause.** What kept the phone waiting: which scripts, and for how long.
+- **The fix.** A [skill for coding agents](#with-a-coding-agent) such as
+  Claude Code reads the report, fixes the biggest cause, and measures again.
+- **One feature.** New in 0.2.0: [`--ready`](#options) times one element,
+  such as the moment your search box is ready, not only the page as a whole.
+
+```bash
+npx lowend race https://your-site.example
+```
+
+What a race prints:
 
 ```text
 $ npx lowend race https://en.wikipedia.org/wiki/Cat --runs 3
@@ -48,7 +64,9 @@ $ npx lowend race https://en.wikipedia.org/wiki/Cat --runs 3
 
 That is the output of a real run, shortened, from 26 December 2026 on an
 Apple M1 Pro. A light page like this one loses two seconds. Pages with a lot
-of JavaScript lose far more, as the recording above shows. Try your own.
+of JavaScript lose far more, as the recording above shows.
+
+What does your site look like on a cheap phone?
 
 ## Why
 
@@ -216,8 +234,8 @@ see [docs/add-a-device.md](docs/add-a-device.md). For code, read
 [AGENTS.md](AGENTS.md) and run `npm test`. Tested on macOS, and on Linux and
 Windows by the checks that run on every push.
 
-If lowend showed you something about your site, a star helps other people
-find it.
+lowend is free and MIT-licensed. If it showed you something about your site,
+a star helps other people find it.
 
 ## License
 
